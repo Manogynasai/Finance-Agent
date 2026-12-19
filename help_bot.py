@@ -1,75 +1,102 @@
 # help_bot.py
-# A small help chatbot for questions about the app itself (privacy, files, setup, errors).
-# It never sees the statement. If no LLM is set up, it answers from the FAQ below.
+# Built-in answers that work without any AI key:
+#  - simple spending questions ("food in october?", "how much did I save?")
+#  - questions about the app (privacy, files, accounts, errors) from a small FAQ
+# The FAQ is also given to the AI, so it can answer the same how-to questions.
 
-import os
-import re
-
-from langchain.chat_models import init_chat_model
-
-from privacy import RESTRICTED_REPLY, is_restricted, mask
+import finance
 
 # (keywords, answer)
 FAQ = [
-    (["safe", "private", "privacy", "secure", "data", "share", "send", "sent", "account number", "name"],
-     "Your statement is read on your own computer. The LLM never gets the file. It only gets small "
-     "results like 'Food: 1,750.00'. Your name, account number, IFSC, card numbers and UPI ids are "
-     "masked, and every result is checked before it's sent. If you use Ollama, nothing leaves your computer."),
-    (["pdf", "csv", "file", "format", "upload", "bank", "support"],
-     "You can upload a PDF or CSV statement. The app looks for a table with Date, Description, Debit "
-     "and Credit columns. Every bank's PDF looks a bit different, so some statements may not be read yet."),
-    (["store", "save", "keep", "delete", "stored"],
-     "Your uploaded statement is saved in a folder that only your account can use, and you can delete it "
-     "any time with 'Delete my statement'. Passwords are stored as salted hashes, never as plain text. "
-     "The LLM provider only ever receives the small results, and how long they keep those depends "
-     "on the provider's own policy. With Ollama nothing is sent at all."),
-    (["key", "api", "groq", "gemini", "ollama", "llm", "model", "free"],
-     "Pick an LLM in the .env file: Groq or Gemini (both have free keys) or Ollama (runs locally, no key). "
-     "Use your own key and never share it. The totals and chart work without any key."),
+    (["safe", "private", "privacy", "secure", "share", "send", "sent", "account number", "personal"],
+     "Your statement is read by this app itself and never sent to the AI. The AI only gets small results "
+     "like 'Food: 1,750.00'. Your name, account number, IFSC, card numbers and UPI IDs are masked, and "
+     "every result is checked before it's sent."),
+    (["pdf", "csv", "file", "format", "upload", "bank", "support", "read my"],
+     "Upload a PDF or CSV statement with the upload box at the top of the page. The app "
+     "looks for a table with Date, Description, Debit and Credit columns. Every bank's PDF looks a bit "
+     "different, so some statements may not be read yet."),
+    (["store", "save my", "keep", "delete", "stored"],
+     "Your statement is saved in a folder only your account can use. You can remove it any time with "
+     "'Delete my statement' in the sidebar. Passwords are stored as salted hashes, never as plain text."),
     (["create account", "login", "log in", "sign up", "logout", "log out", "forgot", "password"],
      "Create an account with a username and a password of at least 8 characters, then log in. Each user "
-     "only ever sees their own statement. There's no password reset yet, so keep your password safe."),
-    (["error", "wrong", "not working", "couldn't", "fail", "crash"],
-     "If the chat fails, check the LLM line and API key in .env. If the statement can't be read, make sure "
-     "it has Date, Description, Debit and Credit columns."),
-    (["category", "categories", "other", "merchant", "wrong category"],
+     "only sees their own statement. There's no password reset yet."),
+    (["key", "api", "groq", "gemini", "ollama", "llm", "model", "ai"],
+     "The AI is set with LLM and an API key (e.g. GROQ_API_KEY) in .env, or in Streamlit's Secrets when "
+     "deployed. Without a key the app still works with simple built-in answers."),
+    (["category", "categories", "other", "merchant"],
      "Categories come from a keyword list in finance.py (e.g. SWIGGY is Food). Payments to people are "
-     "'Transfers'. Anything not in the list is 'Other'. You can add more keywords to the list."),
-    (["mcp", "how does it work", "how it works", "tool", "langchain"],
-     "The app has an MCP server with tools like 'spending by category'. The agent connects to it, and the "
-     "LLM decides which tool to call. The tool does the maths on your computer and returns a short answer."),
+     "'Transfers'. Anything not in the list is 'Other'."),
+    (["how does", "how it works", "mcp", "tool", "langchain"],
+     "The app has an MCP server with tools like 'spending by category'. The AI agent connects to it and "
+     "decides which tool to call. The tool does the maths and returns a short answer."),
 ]
+FAQ_TEXT = "\n".join("- " + answer for _, answer in FAQ)
 
-SYSTEM_PROMPT = (
-    "You are the help assistant for a personal finance app. Answer questions about how the app works, "
-    "privacy, supported files, setup and errors, using only the facts below. You can't see the user's "
-    "statement; for spending questions, tell them to use the 'My spending' tab. If anyone asks for bank "
-    "details or another user's data, reply 'Restricted information'. If you don't know, say so. "
-    "Keep answers short.\n\nFacts:\n" + "\n".join("- " + answer for _, answer in FAQ)
-)
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+CATEGORY_WORDS = {"food": "Food", "eat": "Food", "swiggy": "Food", "zomato": "Food", "grocer": "Groceries",
+                  "shop": "Shopping", "rent": "Rent", "bill": "Bills", "electric": "Bills",
+                  "transport": "Transport", "uber": "Transport", "cab": "Transport", "travel": "Travel",
+                  "health": "Health", "medic": "Health", "entertain": "Entertainment", "movie": "Entertainment",
+                  "netflix": "Entertainment", "cash": "Cash", "atm": "Cash", "transfer": "Transfers"}
 
 
-def faq_answer(question):
-    """Pick the FAQ answer with the most matching keywords."""
+def find_month(q, txns):
+    for i, name in enumerate(MONTHS):
+        if name in q:
+            matches = sorted({t["month"] for t in txns if t["month"].endswith(f"-{i + 1:02d}")})
+            if matches:
+                return matches[-1]
+    return None
+
+
+def bullets(text):
+    return "\n".join("- " + line for line in text.splitlines())
+
+
+def pretty(month):
+    """'2026-10' -> 'October 2026'"""
+    year, m = month.split("-")
+    names = ["January", "February", "March", "April", "May", "June", "July", "August",
+             "September", "October", "November", "December"]
+    return f"{names[int(m) - 1]} {year}"
+
+
+def overview(txns):
+    months = sorted({t["month"] for t in txns})
+    lines = [f"- **{pretty(m)}**: " + finance.income_and_expenses(txns, m).replace("\n", ", ") for m in months]
+    return f"Your statement has {len(txns)} transactions.\n\n" + "\n".join(lines)
+
+
+def simple_answer(question, txns):
+    """Answer without an AI, using keywords."""
     q = question.lower()
+    month = find_month(q, txns)
+    when = f" in {pretty(month)}" if month else ""
+
+    if any(w in q for w in ("uploaded", "check", "overview", "summar", "each month", "per month", "monthly")) \
+            or q.strip(" !.") in ("hi", "hello", "hey"):
+        return overview(txns)
+    category = next((c for word, c in CATEGORY_WORDS.items() if word in q), None)
+
+    if category and any(w in q for w in ("list", "show", "transactions", "which")):
+        return f"Your {category} transactions{when}:\n\n" + bullets(finance.list_transactions(txns, category, month))
+    if category:
+        rows = [t for t in txns if t["category"] == category and t["type"] == "debit"
+                and (month is None or t["month"] == month)]
+        return (f"You spent {finance.money(sum(t['amount'] for t in rows))} on {category}{when}, "
+                f"across {len(rows)} transactions.")
+    if any(w in q for w in ("save", "saving", "income", "earn", "salary", "total spent", "expenses")):
+        return f"Your totals{when}:\n\n" + bullets(finance.income_and_expenses(txns, month))
+    if any(w in q for w in ("top", "most", "biggest", "where")):
+        return f"Where most of your money went{when}:\n\n" + bullets(finance.top_merchants(txns, 5, month))
+    if any(w in q for w in ("categor", "breakdown", "spend", "spent", "summary")):
+        return f"Your spending by category{when}:\n\n" + bullets(finance.spending_by_category(txns, month))
+
     scores = [(sum(k in q for k in keys), answer) for keys, answer in FAQ]
     best, answer = max(scores)
-    if best == 0:
-        return ("I'm not sure about that one. Try asking about privacy, supported files, API keys, "
-                "categories or errors.")
-    return answer
-
-
-def answer(question, history=()):
-    """Answer with the LLM if it's set up, otherwise from the FAQ."""
-    if is_restricted(question):
-        return RESTRICTED_REPLY
-    question = mask(question)  # in case someone pastes an account number
-    if not re.search(r"\w", question):
-        return "Ask me anything about the app."
-    try:
-        llm = init_chat_model(os.getenv("LLM", "groq:openai/gpt-oss-120b"), temperature=0)
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}, *history, {"role": "user", "content": question}]
-        return llm.invoke(messages).text
-    except Exception:
-        return faq_answer(question)
+    if best:
+        return answer
+    return ("I can answer things like \"How much did I spend on food in October?\", \"Where did I spend "
+            "the most?\", \"How much did I save?\" or questions about privacy and uploading statements.")

@@ -16,20 +16,33 @@ import sys
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
 import finance
-from langchain_core.messages import AIMessage, HumanMessage
-
+import help_bot
 from privacy import RESTRICTED_REPLY, is_restricted, mask
 
 load_dotenv()
 
 SYSTEM_PROMPT = (
-    "You help the user understand their spending. Always use the tools to get numbers, "
-    "never guess. Months look like 2026-10. Keep answers short and friendly. Never share account "
-    "numbers, card numbers, UPI IDs or personal details; if asked, reply 'Restricted information'."
+    "You are the assistant in a personal finance web app. Answer questions about the user's spending "
+    "using the tools (never guess numbers; months look like 2026-10), and answer questions about how the "
+    "app works using the facts below. Keep answers short and friendly. Never share account numbers, card "
+    "numbers, UPI IDs or personal details, or anything about other users; reply 'Restricted information'."
+    "\n\nFacts about the app:\n" + help_bot.FAQ_TEXT
 )
+
+
+DEFAULT_LLM = "groq:openai/gpt-oss-120b"
+KEY_NAMES = {"groq": "GROQ_API_KEY", "google_genai": "GOOGLE_API_KEY"}
+
+
+def missing_key():
+    """Name of the API key that still needs to be set, or None if the AI is ready."""
+    provider = os.getenv("LLM", DEFAULT_LLM).split(":")[0]
+    key = KEY_NAMES.get(provider)  # ollama needs no key
+    return key if key and not os.getenv(key) else None
 
 
 async def build_agent(statement_path):
@@ -43,7 +56,7 @@ async def build_agent(statement_path):
         }
     })
     tools = await client.get_tools()
-    llm = init_chat_model(os.getenv("LLM", "groq:openai/gpt-oss-120b"), temperature=0)
+    llm = init_chat_model(os.getenv("LLM", DEFAULT_LLM), temperature=0)
     return create_agent(llm, tools, system_prompt=SYSTEM_PROMPT)
 
 

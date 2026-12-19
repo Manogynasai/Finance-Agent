@@ -54,18 +54,14 @@ def test_pdf_statement():
     assert "Food: 1,750.00" in finance.spending_by_category(pdf_txns, "2026-10")
 
 
-def test_help_bot_faq_fallback():
+def test_built_in_answers():
     import help_bot
-    assert "masked" in help_bot.faq_answer("is my account number safe?")
-    assert "PDF or CSV" in help_bot.faq_answer("can I upload a pdf?")
-    assert "not sure" in help_bot.faq_answer("what's the weather")
-
-
-def test_help_bot_works_without_key(monkeypatch):
-    import help_bot
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    monkeypatch.setenv("LLM", "groq:openai/gpt-oss-120b")
-    assert "PDF or CSV" in help_bot.answer("which file format can I upload?")
+    assert "1,750.00 on Food in October 2026" in help_bot.simple_answer("food spending in october?", txns)
+    assert "Saved: 49,035.00" in help_bot.simple_answer("how much did I save in november", txns)
+    assert "Rent: 44,000.00" in help_bot.simple_answer("where did I spend the most?", txns)
+    assert "masked" in help_bot.simple_answer("is my account number safe?", txns)
+    assert "PDF or CSV" in help_bot.simple_answer("can I upload a pdf?", txns)
+    assert "34 transactions" in help_bot.simple_answer("I have uploaded my statement, check it", txns)
 
 
 def test_upi_with_name_is_masked_whole():
