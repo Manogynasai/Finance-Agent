@@ -1,0 +1,11 @@
+langchain
+langchain-mcp-adapters
+langchain-groq
+langchain-google-genai
+langchain-ollama
+mcp
+streamlit
+pandas
+pdfplumber
+python-dotenv
+pytest
