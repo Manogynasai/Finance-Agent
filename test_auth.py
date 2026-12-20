@@ -16,33 +16,37 @@ def temp_storage(tmp_path, monkeypatch):
 
 
 def test_create_account_and_login():
-    assert auth.create_account("manu", "supersecret") is None
-    assert auth.create_account("manu", "another1") == "That username is taken"
-    assert auth.create_account("x", "supersecret") is not None      # username too short
-    assert auth.create_account("asha", "short") is not None         # password too short
-    assert auth.login("manu", "supersecret")
-    assert not auth.login("manu", "wrongpass")
-    assert not auth.login("nobody", "supersecret")
+    assert auth.create_account("Asha", "Verma", "asha@example.com", "secret#123") is None
+    assert auth.create_account("Asha", "V", "ASHA@example.com", "secret#123") is not None   # email taken
+    assert auth.create_account("Asha", "Verma", "not-an-email", "secret#123") is not None
+    assert auth.create_account("", "Verma", "a@example.com", "secret#123") is not None     # no first name
+    assert auth.login("asha@example.com", "secret#123") == "Asha"
+    assert auth.login("asha@example.com", "wrong#123") is None
+    assert auth.login("nobody@example.com", "secret#123") is None
+
+
+@pytest.mark.parametrize("pw", ["short#1", "nonumber#", "nospecial1"])
+def test_password_rules(pw):
+    assert auth.password_problem(pw) is not None
 
 
 def test_password_is_not_stored_in_plain_text():
-    auth.create_account("manu", "supersecret")
-    assert b"supersecret" not in open(auth.DB, "rb").read()
+    auth.create_account("Asha", "Verma", "asha@example.com", "secret#123")
+    assert b"secret#123" not in open(auth.DB, "rb").read()
 
 
 def test_users_cannot_see_each_others_statement():
-    auth.save_statement("asha", "statement.pdf", open("sample_statement.pdf", "rb").read())
-    assert auth.statement_path("asha") is not None
-    assert auth.statement_path("ravi") is None                       # ravi gets nothing of asha's
-    assert auth.user_folder("asha") != auth.user_folder("ravi")
-    with pytest.raises(ValueError):
-        auth.user_folder("../asha")                                  # no sneaking into other folders
+    auth.save_statement("asha@example.com", "statement.pdf", open("sample_statement.pdf", "rb").read())
+    assert auth.statement_path("asha@example.com") is not None
+    assert auth.statement_path("ravi@example.com") is None          # ravi gets nothing of asha's
+    assert auth.user_folder("asha@example.com") != auth.user_folder("ravi@example.com")
+    assert ".." not in auth.user_folder("../asha@example.com")        # can't escape the data folder
 
 
 def test_delete_statement():
-    auth.save_statement("asha", "s.csv", b"Date,Description,Debit,Credit,Balance\n")
-    auth.delete_statement("asha")
-    assert auth.statement_path("asha") is None
+    auth.save_statement("asha@example.com", "s.csv", b"Date,Description,Debit,Credit,Balance\n")
+    auth.delete_statement("asha@example.com")
+    assert auth.statement_path("asha@example.com") is None
 
 
 @pytest.mark.parametrize("q", [

@@ -24,30 +24,60 @@ except Exception:
     pass  # no secrets file when running locally, .env is used instead
 
 # ---------- login / create account ----------
+def create_account_clicked():
+    ss = st.session_state
+    if ss.su_pw != ss.su_pw2:
+        # passwords don't match: clear both and highlight them
+        ss.su_pw, ss.su_pw2 = "", ""
+        ss.su_error, ss.mismatch = "Passwords didn't match. Please type them again.", True
+        return
+    ss.mismatch = False
+    ss.su_error = auth.create_account(ss.su_first, ss.su_last, ss.su_email, ss.su_pw)
+    if not ss.su_error:
+        ss.su_done = True
+        ss.su_pw, ss.su_pw2 = "", ""
+
+
 if "user" not in st.session_state:
-    st.title("💸 Finance agent")
-    st.write("Upload your bank statement and chat with it. Your account number and personal details stay private.")
-    login_tab, signup_tab = st.tabs(["Log in", "Create account"])
-    with login_tab:
-        with st.form("login"):
-            username = st.text_input("Username")
-            password = st.text_input("Password", type="password")
-            if st.form_submit_button("Log in", type="primary"):
-                if auth.login(username, password):
-                    st.session_state.user = username.lower()
-                    st.rerun()
-                else:
-                    st.error("Wrong username or password")
-    with signup_tab:
-        with st.form("signup"):
-            username = st.text_input("Choose a username")
-            password = st.text_input("Choose a password (8+ characters)", type="password")
-            if st.form_submit_button("Create account", type="primary"):
-                error = auth.create_account(username, password)
-                if error:
-                    st.error(error)
-                else:
-                    st.success("Account created. Go to 'Log in'.")
+    st.markdown(
+        "<h1 style='text-align:center'>Welcome to Our Finance Agent</h1>"
+        "<p style='text-align:center;font-size:1.15rem'>We are here to help you calculate your daily expenses</p>",
+        unsafe_allow_html=True,
+    )
+    if st.session_state.get("mismatch"):
+        # red border on both password boxes
+        st.markdown("<style>.st-key-su_pw [data-baseweb='input'], .st-key-su_pw2 [data-baseweb='input']"
+                    "{border: 2px solid #e5484d !important}</style>", unsafe_allow_html=True)
+
+    with st.container(border=True):
+        login_tab, signup_tab = st.tabs(["Login", "Create Account"])
+        with login_tab:
+            with st.form("login"):
+                email = st.text_input("Username", placeholder="Your email")
+                password = st.text_input("Password", type="password")
+                if st.form_submit_button("Login", type="primary", use_container_width=True):
+                    first_name = auth.login(email, password)
+                    if first_name:
+                        st.session_state.user = email.strip().lower()
+                        st.session_state.first_name = first_name
+                        st.rerun()
+                    else:
+                        st.error("Wrong username or password")
+        with signup_tab:
+            with st.form("signup"):
+                c1, c2 = st.columns(2)
+                c1.text_input("First name", key="su_first")
+                c2.text_input("Last name", key="su_last")
+                st.text_input("Email", key="su_email", placeholder="you@example.com")
+                st.text_input("Password", type="password", key="su_pw")
+                st.caption("Password must be at least 8 characters and contain a number and a special character (like ! @ # $).")
+                st.text_input("Re-type password", type="password", key="su_pw2")
+                st.form_submit_button("Create Account", type="primary", use_container_width=True,
+                                      on_click=create_account_clicked)
+            if st.session_state.get("su_error"):
+                st.error(st.session_state.su_error)
+            elif st.session_state.get("su_done"):
+                st.success("Account created! Go to the Login tab and use your email as the username.")
     st.stop()
 
 user = st.session_state.user
@@ -56,7 +86,7 @@ st.session_state.setdefault("history", [])  # what the AI remembers
 
 # ---------- sidebar ----------
 with st.sidebar:
-    st.write(f"Logged in as **{user}**")
+    st.write(f"Hi, **{st.session_state.first_name}**")
     if st.button("Log out"):
         st.session_state.clear()
         st.rerun()

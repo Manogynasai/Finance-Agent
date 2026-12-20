@@ -14,7 +14,8 @@ DATA_DIR = "user_data"
 
 def _db():
     con = sqlite3.connect(DB)
-    con.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt TEXT, hash TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS accounts "
+                "(email TEXT PRIMARY KEY, first_name TEXT, last_name TEXT, salt TEXT, hash TEXT)")
     return con
 
 
@@ -23,32 +24,52 @@ def _hash(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()
 
 
-def create_account(username, password):
-    """Returns an error message, or None if it worked."""
-    if not re.fullmatch(r"[a-zA-Z0-9_]{3,20}", username):
-        return "Username must be 3-20 letters, numbers or _"
+def password_problem(password):
+    """Returns what's wrong with the password, or None if it's fine."""
     if len(password) < 8:
         return "Password must be at least 8 characters"
-    salt = secrets.token_hex(16)
-    with _db() as con:
-        try:
-            con.execute("INSERT INTO users VALUES (?, ?, ?)", (username.lower(), salt, _hash(password, salt)))
-        except sqlite3.IntegrityError:
-            return "That username is taken"
+    if not re.search(r"\d", password):
+        return "Password must contain at least one number"
+    if not re.search(r"[^A-Za-z0-9]", password):
+        return "Password must contain at least one special character (like ! @ # $)"
     return None
 
 
-def login(username, password):
+def create_account(first_name, last_name, email, password):
+    """Returns an error message, or None if it worked. The email is the username."""
+    email = email.strip().lower()
+    if not first_name.strip() or not last_name.strip():
+        return "Please enter your first and last name"
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", email):
+        return "Please enter a valid email"
+    problem = password_problem(password)
+    if problem:
+        return problem
+    salt = secrets.token_hex(16)
     with _db() as con:
-        row = con.execute("SELECT salt, hash FROM users WHERE username = ?", (username.lower(),)).fetchone()
-    return row is not None and secrets.compare_digest(_hash(password, row[0]), row[1])
+        try:
+            con.execute("INSERT INTO accounts VALUES (?, ?, ?, ?, ?)",
+                        (email, first_name.strip(), last_name.strip(), salt, _hash(password, salt)))
+        except sqlite3.IntegrityError:
+            return "An account with this email already exists"
+    return None
 
 
-def user_folder(username):
-    """The only folder this user's statement is saved in or read from."""
-    if not re.fullmatch(r"[a-zA-Z0-9_]{3,20}", username):
-        raise ValueError("bad username")
-    folder = os.path.join(DATA_DIR, username.lower())
+def login(email, password):
+    """Returns the user's first name if the login is right, otherwise None."""
+    with _db() as con:
+        row = con.execute("SELECT first_name, salt, hash FROM accounts WHERE email = ?",
+                          (email.strip().lower(),)).fetchone()
+    if row and secrets.compare_digest(_hash(password, row[1]), row[2]):
+        return row[0]
+    return None
+
+
+def user_folder(email):
+    """The only folder this user's statement is saved in or read from.
+    The folder name is a hash of the email, so it can't be used to reach someone else's folder."""
+    name = hashlib.sha256(email.strip().lower().encode()).hexdigest()[:20]
+    folder = os.path.join(DATA_DIR, name)
     os.makedirs(folder, exist_ok=True)
     return folder
 

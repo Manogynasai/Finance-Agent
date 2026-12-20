@@ -17,7 +17,7 @@ mcp_server.py  -- finance.py (reads the PDF/CSV, does the maths)
 
 - `mcp_server.py` exposes my tools (spending by category, top merchants, income and expenses, list transactions) over MCP
 - `agent.py` is an MCP client. It starts the server, loads the tools from it, and gives them to the LLM through LangChain. The LLM decides which tool to call
-- `help_bot.py` is a separate help chat (the Help tab) for questions about the app itself: privacy, files, keys, errors. It can't see the statement, and if no LLM is set up it answers from a small FAQ
+- the website has one chat for everything: spending questions and how-to questions (privacy, files, accounts). If no AI key is set, `help_bot.py` answers with simple built-in answers, so the site still works
 - Since the tools are behind MCP, other MCP apps (Cursor, VS Code, Claude Desktop...) can use the same server
 - The LLM is picked with one line in `.env`, so switching provider doesn't need code changes
 
@@ -36,8 +36,8 @@ Bank statements have your name, account number, IFSC, UPI ids etc. None of that 
 
 ## Accounts
 
-- users create an account and log in. Passwords are stored as salted hashes (pbkdf2) in `users.db`, never as plain text
-- each user's statement is saved in their own folder (`user_data/<username>/`), and the app only ever loads the logged-in user's file. Users can delete it any time
+- users create an account with first name, last name, email and password (8+ characters with a number and a special character), then log in with their email. Passwords are stored as salted hashes (pbkdf2) in `users.db`, never as plain text
+- each user's statement is saved in their own folder in `user_data/` (named with a hash of their email), and the app only ever loads the logged-in user's file. Users can delete it any time
 - if anyone asks either chat for bank details (account number, IFSC, card, UPI id...) or about another user, it replies "Restricted information". This check happens before the question reaches the LLM, and the tools can't return those details anyway
 - this is demo-level login: there's no password reset or rate limiting yet
 
@@ -70,7 +70,7 @@ or chat in the terminal:
 python agent.py sample_statement.pdf
 ```
 
-The charts, totals and the Help tab's FAQ answers work without any key. Only the spending chat needs the LLM.
+Without a key the totals, chart and simple built-in chat answers still work. The key makes the chat smarter.
 
 ## Deploying on Streamlit Community Cloud
 
