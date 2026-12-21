@@ -42,6 +42,49 @@ def categorize(description):
     return ("Other", "Other")
 
 
+NOT_NAMES = {"RENT", "DR", "CR", "UPI", "NEFT", "IMPS", "RTGS"}
+
+
+def other_person(description):
+    """For a payment to or from a person, their name as written on your statement, e.g. 'Priya Sharma'.
+    It's shown only to you in the table, and never sent to the AI."""
+    if not description.startswith(("UPI", "NEFT", "IMPS", "RTGS")):
+        return ""
+    for part in description.split("/")[3:]:
+        if re.fullmatch(r"[A-Za-z][A-Za-z .]+", part) and part.upper() not in NOT_NAMES:
+            return part.title()
+    return ""
+
+
+BANKS = {  # name on the statement -> short name
+    "STATE BANK OF INDIA": "SBI", "SBI": "SBI", "HDFC BANK": "HDFC Bank", "ICICI BANK": "ICICI Bank",
+    "AXIS BANK": "Axis Bank", "KOTAK MAHINDRA": "Kotak Mahindra Bank", "PUNJAB NATIONAL BANK": "PNB",
+    "BANK OF BARODA": "Bank of Baroda", "CANARA BANK": "Canara Bank", "UNION BANK": "Union Bank of India",
+    "YES BANK": "Yes Bank", "INDUSIND": "IndusInd Bank", "IDFC FIRST": "IDFC First Bank",
+}
+IFSC_BANKS = {"SBIN": "SBI", "HDFC": "HDFC Bank", "ICIC": "ICICI Bank", "UTIB": "Axis Bank",
+              "KKBK": "Kotak Mahindra Bank", "PUNB": "PNB", "BARB": "Bank of Baroda", "CNRB": "Canara Bank",
+              "UBIN": "Union Bank of India", "YESB": "Yes Bank", "INDB": "IndusInd Bank", "IDFB": "IDFC First Bank"}
+
+
+def find_bank(header):
+    """Which bank the statement is from, using the bank's name or the IFSC code in the header."""
+    upper = header.upper()
+    for name, short in BANKS.items():
+        if re.search(r"\b" + name + r"\b", upper):
+            return short
+    ifsc = re.search(r"IFSC\W*([A-Z]{4})0", upper)
+    if ifsc and ifsc.group(1) in IFSC_BANKS:
+        return IFSC_BANKS[ifsc.group(1)]
+    line = re.search(r"^\s*([A-Z][A-Za-z ]*BANK(?: LTD| LIMITED)?)\b", header, re.M | re.I)
+    return line.group(1).strip().title() if line else ""
+
+
+def bank_of_statement(path):
+    _, header = read_pdf(path) if path.lower().endswith(".pdf") else read_csv(path)
+    return find_bank(header)
+
+
 def find_name(text):
     """Find the account holder's name in the header text, e.g. 'Account Holder: Asha Verma' or 'Dear Asha Verma,'.
     We only keep it so privacy.py can make sure it never leaks."""
@@ -60,7 +103,7 @@ def read_pdf(path):
     """Reads the transaction table from a PDF, locally. The PDF text is never sent anywhere."""
     rows, header, columns = [], "", None
     with pdfplumber.open(path) as pdf:
-        header = pdf.pages[0].extract_text() or ""
+        header = (pdf.pages[0].extract_text() or "").split("\nDate ")[0]  # only the top part, not the table
         for page in pdf.pages:
             for table in page.extract_tables():
                 for row in table:
@@ -90,18 +133,28 @@ def transaction_id(date, description, amount):
     return "TXN" + hashlib.sha1(f"{date}{description}{amount}".encode()).hexdigest()[:8].upper()
 
 
+MAPS = "https://www.google.com/maps/search/?api=1&query="
+COORDS = re.compile(r"\s*\((-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)\)\s*$")  # "(12.9716, 77.6412)" at the end
+
+
 def where(t, city=""):
     """(text to show, Google Maps link or None) for where a payment was made.
     Only in-person payments at shops or ATMs get a map. Payments to people never do,
-    so nobody's home address is ever shown."""
+    so nobody's home address is ever shown (we show who it was instead)."""
+    if t.get("person") and t["category"] in ("Transfers", "Rent"):
+        return ("Received from " if t["type"] == "credit" else "Sent to ") + t["person"], None
     if t["category"] == "Transfers":
-        return "Person-to-person (not shown)", None
+        return "Person-to-person", None
     if t["type"] == "credit":
         return "Money received", None
     if t["mode"] == "Online":
         return "Online payment", None
+    # exact pin when the statement gives the shop's coordinates, otherwise search for the address
+    pin = COORDS.search(t["location"])
+    if pin:
+        return COORDS.sub("", t["location"]), MAPS + f"{pin.group(1)},{pin.group(2)}"
     place = t["location"] or f"{t['merchant']} {city}".strip()
-    return place, "https://www.google.com/maps/search/?api=1&query=" + urllib.parse.quote(place)
+    return place, MAPS + urllib.parse.quote(place)
 
 
 def load_statement(path):
@@ -130,6 +183,7 @@ def load_statement(path):
             "mode": payment_mode(description, location),
             "id": transaction_id(row["Date"], description, debit or credit),
             "location": "" if category == "Transfers" else location,
+            "person": other_person(description) if category in ("Transfers", "Rent") else "",
             "raw": description,  # only used locally, never sent
         })
     return transactions, find_name(header)

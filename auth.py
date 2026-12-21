@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 
 DB = "users.db"
 DATA_DIR = "user_data"
@@ -125,3 +126,52 @@ def delete_statement(username):
         path = os.path.join(user_folder(username), "statement" + ext)
         if os.path.exists(path):
             os.remove(path)
+
+
+# ---------- forgot password ----------
+LINK_MINUTES = 30
+
+
+def _resets():
+    con = _db()
+    con.execute("CREATE TABLE IF NOT EXISTS reset_links (token_hash TEXT PRIMARY KEY, email TEXT, expires REAL)")
+    return con
+
+
+def _token_hash(token):
+    return hashlib.sha256(token.strip().encode()).hexdigest()
+
+
+def start_reset(email):
+    """Makes a secret token for the reset link and returns it, or None if there's no such account.
+    Only a hash of the token is saved. The link works once, for 30 minutes."""
+    email = email.strip().lower()
+    if not get_profile(email):
+        return None
+    token = secrets.token_urlsafe(32)
+    with _resets() as con:
+        con.execute("DELETE FROM reset_links WHERE email = ?", (email,))  # only the newest link works
+        con.execute("INSERT INTO reset_links VALUES (?, ?, ?)", (_token_hash(token), email, time.time() + LINK_MINUTES * 60))
+    return token
+
+
+def reset_email(token):
+    """The account a reset link belongs to, or None if the link is wrong, used or expired."""
+    with _resets() as con:
+        row = con.execute("SELECT email, expires FROM reset_links WHERE token_hash = ?", (_token_hash(token),)).fetchone()
+    return row[0] if row and time.time() < row[1] else None
+
+
+def finish_reset(token, new_password):
+    """Sets the new password. Returns an error message, or None if it worked."""
+    email = reset_email(token)
+    if not email:
+        return "This reset link has expired or was already used. Please ask for a new one."
+    problem = password_problem(new_password)
+    if problem:
+        return problem
+    salt = secrets.token_hex(16)
+    with _resets() as con:
+        con.execute("UPDATE accounts SET salt = ?, hash = ? WHERE email = ?", (salt, _hash(new_password, salt), email))
+        con.execute("DELETE FROM reset_links WHERE email = ?", (email,))  # the link can't be used again
+    return None

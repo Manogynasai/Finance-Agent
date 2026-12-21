@@ -16,6 +16,7 @@ import charts
 import currency
 import finance
 import help_bot
+import mailer
 from agent import ask, build_agent, missing_key
 from privacy import refusal
 
@@ -23,7 +24,7 @@ st.set_page_config(page_title="Finance agent", page_icon="💸", layout="wide", 
 
 # On Streamlit Cloud the key lives in Settings > Secrets. Copy it into the environment.
 try:
-    for name in ("LLM", "GROQ_API_KEY", "GOOGLE_API_KEY"):
+    for name in ("LLM", "GROQ_API_KEY", "GOOGLE_API_KEY", *mailer.SETTINGS):
         if name in st.secrets:
             os.environ[name] = str(st.secrets[name])
 except Exception:
@@ -44,12 +45,85 @@ def create_account_clicked():
         ss.su_pw, ss.su_pw2 = "", ""
 
 
+def page_title(title, subtitle):
+    st.markdown(f"<h1 style='text-align:center'>{title}</h1>"
+                f"<p style='text-align:center;font-size:1.15rem'>{subtitle}</p>", unsafe_allow_html=True)
+
+
+def back_to_login():
+    st.session_state.page = None
+    st.query_params.clear()
+
+
+def forgot_password_page():
+    """Page 1: type your email, we send a reset link."""
+    page_title("Forgot your password?", "Enter your account's email and we'll send you a reset link")
+    _, middle, _ = st.columns([1, 1.4, 1])
+    with middle, st.container(border=True):
+        if st.session_state.get("link_sent"):
+            st.success("Email sent! Check your inbox for the reset link. It works once, for 30 minutes.")
+            if st.session_state.get("demo_link"):
+                st.warning("Demo mode: email sending isn't set up yet, so here is the link the email would contain:")
+                st.link_button("Open reset link", st.session_state.demo_link)
+        else:
+            with st.form("forgot"):
+                email = st.text_input("Email address", placeholder="you@example.com")
+                st.caption("Use the email you signed up with.")
+                if st.form_submit_button("Send reset link", type="primary", use_container_width=True) and email.strip():
+                    token = auth.start_reset(email)
+                    st.session_state.demo_link = None
+                    if token:
+                        link = mailer.reset_link(token)
+                        if mailer.email_ready():
+                            try:
+                                mailer.send_reset_link(email.strip().lower(), auth.get_profile(email)["first_name"], link)
+                            except Exception:
+                                st.error("Couldn't send the email right now. Please try again later.")
+                                st.stop()
+                        else:
+                            st.session_state.demo_link = link
+                    # same message whether or not the account exists, so nobody can check who has an account
+                    st.session_state.link_sent = True
+                    st.rerun()
+        if st.button("Back to login", on_click=back_to_login):
+            st.rerun()
+    st.stop()
+
+
+def reset_password_page(token):
+    """Page 2: opened from the link in the email. Choose a new password."""
+    page_title("Reset your password", "Choose a new password for your account")
+    _, middle, _ = st.columns([1, 1.4, 1])
+    with middle, st.container(border=True):
+        email = auth.reset_email(token)
+        if not email:
+            st.error("This reset link has expired or was already used. Please ask for a new one.")
+        else:
+            st.write(f"Account: **{email}**")
+            with st.form("reset"):
+                new_pw = st.text_input("Reset password", type="password")
+                st.caption("Password must be at least 8 characters and contain a number and a special character (like ! @ # $).")
+                new_pw2 = st.text_input("Re-type password", type="password")
+                if st.form_submit_button("Save", type="primary", use_container_width=True):
+                    if new_pw != new_pw2:
+                        st.error("Passwords didn't match. Please type them again.")
+                    elif error := auth.finish_reset(token, new_pw):
+                        st.error(error)
+                    else:
+                        back_to_login()
+                        st.session_state.reset_done = True
+                        st.rerun()
+        if st.button("Back to login", on_click=back_to_login):
+            st.rerun()
+    st.stop()
+
+
 if "user" not in st.session_state:
-    st.markdown(
-        "<h1 style='text-align:center'>Welcome to Our Finance Agent</h1>"
-        "<p style='text-align:center;font-size:1.15rem'>We are here to help you calculate your daily expenses</p>",
-        unsafe_allow_html=True,
-    )
+    if st.query_params.get("reset"):        # opened from the link in the reset email
+        reset_password_page(st.query_params["reset"])
+    if st.session_state.get("page") == "forgot":
+        forgot_password_page()
+    page_title("Welcome to Our Finance Agent", "We are here to help you calculate your daily expenses")
     if st.session_state.get("mismatch"):
         # red border on both password boxes
         st.markdown("<style>.st-key-su_pw [data-baseweb='input'], .st-key-su_pw2 [data-baseweb='input']"
@@ -71,6 +145,11 @@ if "user" not in st.session_state:
                             st.rerun()
                         else:
                             st.error("Wrong username or password")
+                if st.session_state.get("reset_done"):
+                    st.success("Password saved. Log in with your new password.")
+                if st.button("Forgot password?", type="tertiary"):
+                    st.session_state.page, st.session_state.link_sent = "forgot", False
+                    st.rerun()
             with signup_tab:
                 with st.form("signup"):
                     c1, c2 = st.columns(2)
@@ -101,8 +180,9 @@ st.session_state.setdefault("history", [])  # what the AI remembers
 path = auth.statement_path(user) or "sample_statement.pdf"
 try:
     txns, holder = finance.load_statement(path)
+    bank = finance.bank_of_statement(path)
 except Exception:
-    txns, holder = [], ""
+    txns, holder, bank = [], "", ""
 
 
 # ---------- chat bot (opens from the robot button) ----------
@@ -230,6 +310,7 @@ if not txns:
     st.stop()
 name = st.session_state.get("uploaded_name", "your statement") if auth.statement_path(user) else "the fake sample statement"
 st.success(f"Using **{name}**: {len(txns)} transactions, {txns[0]['date']} to {txns[-1]['date']}.")
+st.markdown(f"🏦 This statement belongs to **{bank}**." if bank else "🏦 Couldn't tell which bank this statement is from.")
 if auth.statement_path(user) and st.button("Delete my statement"):
     auth.delete_statement(user)
     st.session_state.pop("uploaded_name", None)
@@ -243,18 +324,21 @@ with left:
     mode = st.segmented_control("Show by", ["Day", "Month", "Year", "Up to a date"], default="Month",
                                 label_visibility="collapsed") or "Month"
     dates = [datetime.date.fromisoformat(t["date"]) for t in txns]
+    # this year and the 10 before it, plus any older years in the statement
+    this_year = datetime.date.today().year
+    year_choices = sorted(set(range(this_year - 10, this_year + 1)) | {d.year for d in dates}, reverse=True)
     if mode == "Day":
         value = st.selectbox("Day of the week", finance.WEEKDAYS)
         label = f"every {value}"
     elif mode == "Month":
-        years = sorted({d.year for d in dates}, reverse=True)
+        years = year_choices
         m1, m2 = st.columns(2)
         latest = max(dates)
         month = m1.selectbox("Month", finance.MONTH_NAMES, index=latest.month - 1)
-        year = m2.selectbox("Year", years)
+        year = m2.selectbox("Year", years, index=years.index(latest.year))
         value, label = (month, year), f"{month} {year}"
     elif mode == "Year":
-        value = st.selectbox("Year", [str(y) for y in sorted({d.year for d in dates}, reverse=True)])
+        value = st.selectbox("Year", [str(y) for y in year_choices], index=year_choices.index(max(dates).year))
         label = value
     else:
         value = st.date_input("Up to", datetime.date.today())  # today by default, so it's always up to date
@@ -311,13 +395,13 @@ st.plotly_chart(charts.by_weekday(all_converted, sym), use_container_width=True)
 
 # ---------- transactions table (at the bottom) ----------
 st.markdown(f"#### Transactions ({label})")
-st.caption("Location is only shown for in-person payments at shops and ATMs. "
-           "Payments to people never show a location, so nobody's home address is exposed.")
+st.caption("The map is only for in-person payments at shops and ATMs. For payments to people you see "
+           "who it was, never where they live.")
 
 
 def table_row(t):
     place, link = finance.where(t, profile.get("city") or "")
-    return {"Date": t["date"], "Transaction ID": t["id"], "Merchant": t["merchant"],
+    return {"Date": t["date"], "Transaction ID": t["id"], "Merchant": t.get("person") or t["merchant"],
             "Category": t["category"], "Payment mode": t["mode"], "Amount": t["amount"],
             "Type": "Money in" if t["type"] == "credit" else "Money out",
             "Location": place, "Map": link or ""}

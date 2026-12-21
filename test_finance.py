@@ -37,9 +37,37 @@ def test_payments_to_people_never_get_a_location():
     for t in TXNS:
         if t["category"] == "Transfers":
             t2 = dict(t, location="12 Some Street, Bengaluru", mode="In person")  # even if a location sneaks in
-            assert finance.where(t2, "Bengaluru") == ("Person-to-person (not shown)", None)
+            place, link = finance.where(t2, "Bengaluru")
+            assert link is None and "Street" not in place
 
 
 def test_online_payments_have_no_map():
     online = next(t for t in TXNS if t["mode"] == "Online" and t["type"] == "debit" and t["category"] != "Transfers")
     assert finance.where(online)[1] is None
+
+
+def test_people_are_named_but_never_located():
+    priya = [t for t in TXNS if t["person"] == "Priya Sharma"]
+    assert {finance.where(t)[0] for t in priya} == {"Sent to Priya Sharma", "Received from Priya Sharma"}
+    assert all(finance.where(t)[1] is None for t in priya)
+
+
+def test_names_of_people_never_reach_the_ai():
+    import privacy
+    out = "\n".join([finance.list_transactions(TXNS, c) for c in ("Transfers", "Rent")]
+                    + [finance.top_merchants(TXNS, 50), finance.spending_by_category(TXNS)])
+    assert "Priya" not in out and "Ramesh" not in out
+
+
+def test_exact_map_pin_from_coordinates():
+    atm = next(t for t in TXNS if t["merchant"] == "ATM")
+    place, link = finance.where(atm)
+    assert place == "SBI ATM, MG Road, Bengaluru" and link.endswith("query=12.97556,77.60659")
+
+
+def test_find_bank():
+    assert finance.find_bank("STATE BANK OF INDIA\nAccount Statement") == "SBI"
+    assert finance.find_bank("Account Number: 123\nIFSC: HDFC0001234") == "HDFC Bank"
+    assert finance.find_bank("ICICI Bank Limited - statement") == "ICICI Bank"
+    assert finance.bank_of_statement("sample_statement.pdf") == "Fake Bank Ltd"
+    assert finance.bank_of_statement("sample_statement.csv") == "Fake Bank Ltd"

@@ -94,3 +94,27 @@ def test_hacking_is_refused(q):
 def test_general_questions_are_allowed(q):
     from privacy import refusal
     assert refusal(q) is None
+
+
+def test_forgot_password(tmp_path, monkeypatch):
+    monkeypatch.setattr(auth, "DB", str(tmp_path / "u.db"))
+    auth.create_account("Asha", "Verma", "a@example.com", "first#123")
+    assert auth.start_reset("nobody@example.com") is None
+    token = auth.start_reset("A@example.com ")
+    assert auth.reset_email(token) == "a@example.com"
+    assert auth.reset_email("made-up-token") is None
+    assert "number" in auth.finish_reset(token, "nonumbers!")
+    assert auth.finish_reset(token, "second#456") is None
+    assert auth.login("a@example.com", "second#456") == "Asha"
+    assert auth.login("a@example.com", "first#123") is None
+    assert "expired" in auth.finish_reset(token, "third#789")  # a link works only once
+
+
+def test_reset_link_expires_and_only_newest_works(tmp_path, monkeypatch):
+    monkeypatch.setattr(auth, "DB", str(tmp_path / "u.db"))
+    auth.create_account("Asha", "Verma", "a@example.com", "first#123")
+    old = auth.start_reset("a@example.com")
+    new = auth.start_reset("a@example.com")
+    assert auth.reset_email(old) is None and auth.reset_email(new)
+    monkeypatch.setattr(auth.time, "time", lambda: 9e12)  # far in the future
+    assert auth.reset_email(new) is None

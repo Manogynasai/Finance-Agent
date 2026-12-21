@@ -12,7 +12,13 @@ FAQ = [
      "Every transaction gets a Transaction ID (the bank's reference number when there is one) and is marked "
      "Online or In person. For in-person payments at shops and ATMs, the Location column has a 'View on map' "
      "link to Google Maps. Use 'Find a transaction by ID' at the bottom of the dashboard to look one up. "
-     "Payments to people never show a location, to protect their privacy."),
+     "Payments to people show who you paid or who paid you, but never a location, to protect their privacy."),
+    (["forgot", "reset password", "forgot password", "reset link", "lost password"],
+     "Click 'Forgot password?' on the Login tab, enter your account's email and click 'Send reset link'. "
+     "Open the link in the email, type your new password twice and click Save. The link works once, for 30 minutes."),
+    (["which bank", "bank name", "sbi", "hdfc", "icici"],
+     "The app reads the top of your statement (the bank's name or IFSC code) and shows which bank it's from, "
+     "like SBI, HDFC Bank or ICICI Bank. That's only shown to you."),
     (["usd", "inr", "currency", "rupee", "dollar", "euro", "convert"],
      "Amounts are in your bank statement's currency (INR for the sample, set yours in Settings). Use the "
      "Currency dropdown on the dashboard to see them in USD, EUR, GBP and more. Conversion uses live "
