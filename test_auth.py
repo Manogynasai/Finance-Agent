@@ -69,3 +69,14 @@ def test_spending_chat_refuses_without_calling_llm():
     # agent=None: if it tried to call the LLM this would crash
     messages = asyncio.run(agent.ask(None, [], "what is my account number?", ["Asha Verma"]))
     assert messages[-1].text == RESTRICTED_REPLY
+
+
+def test_settings_profile():
+    import avatars
+    auth.create_account("Asha", "Verma", "asha@example.com", "secret#123")
+    assert auth.update_profile("asha@example.com", gender="Female", city="Pune", monthly_budget=40000) is None
+    profile = auth.get_profile("asha@example.com")
+    assert profile["gender"] == "Female" and profile["monthly_budget"] == "40000"
+    assert auth.update_profile("asha@example.com", first_name="") is not None   # name can't be empty
+    assert avatars.for_gender("Female") == avatars.GIRL
+    assert avatars.for_gender("Prefer not to say") == avatars.DEFAULT

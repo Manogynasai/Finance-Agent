@@ -66,3 +66,12 @@ def test_built_in_answers():
 
 def test_upi_with_name_is_masked_whole():
     assert mask("asha.verma@okhdfcbank", ["Asha Verma"]) == "[UPI]"
+
+
+def test_charts_build():
+    import charts
+    for fig in (charts.income_vs_spending(txns), charts.category_donut(txns),
+                charts.spending_pace(txns), charts.top_merchants(txns)):
+        assert fig.data  # each chart has something to draw
+    labels = list(charts.category_donut(txns).data[0].labels)
+    assert labels[0] == "Rent" and labels[-1] == "Other"   # fixed order, small ones folded

@@ -6,6 +6,7 @@ langchain-ollama
 mcp
 streamlit
 pandas
+plotly
 pdfplumber
 python-dotenv
 pytest

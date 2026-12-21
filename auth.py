@@ -16,6 +16,11 @@ def _db():
     con = sqlite3.connect(DB)
     con.execute("CREATE TABLE IF NOT EXISTS accounts "
                 "(email TEXT PRIMARY KEY, first_name TEXT, last_name TEXT, salt TEXT, hash TEXT)")
+    # extra profile details, added later from Settings
+    columns = [row[1] for row in con.execute("PRAGMA table_info(accounts)")]
+    for col in ("gender", "city", "monthly_budget"):
+        if col not in columns:
+            con.execute(f"ALTER TABLE accounts ADD COLUMN {col} TEXT DEFAULT ''")
     return con
 
 
@@ -48,7 +53,7 @@ def create_account(first_name, last_name, email, password):
     salt = secrets.token_hex(16)
     with _db() as con:
         try:
-            con.execute("INSERT INTO accounts VALUES (?, ?, ?, ?, ?)",
+            con.execute("INSERT INTO accounts (email, first_name, last_name, salt, hash) VALUES (?, ?, ?, ?, ?)",
                         (email, first_name.strip(), last_name.strip(), salt, _hash(password, salt)))
         except sqlite3.IntegrityError:
             return "An account with this email already exists"
@@ -62,6 +67,27 @@ def login(email, password):
                           (email.strip().lower(),)).fetchone()
     if row and secrets.compare_digest(_hash(password, row[1]), row[2]):
         return row[0]
+    return None
+
+
+PROFILE_FIELDS = ("first_name", "last_name", "gender", "city", "monthly_budget")
+
+
+def get_profile(email):
+    with _db() as con:
+        row = con.execute(f"SELECT {', '.join(PROFILE_FIELDS)} FROM accounts WHERE email = ?",
+                          (email.strip().lower(),)).fetchone()
+    return dict(zip(PROFILE_FIELDS, row)) if row else {}
+
+
+def update_profile(email, **details):
+    """Save details from the Settings page. Only the fields in PROFILE_FIELDS can be changed."""
+    details = {k: str(v).strip() for k, v in details.items() if k in PROFILE_FIELDS}
+    if not details.get("first_name", "x") or not details.get("last_name", "x"):
+        return "First and last name can't be empty"
+    with _db() as con:
+        for field, value in details.items():
+            con.execute(f"UPDATE accounts SET {field} = ? WHERE email = ?", (value, email.strip().lower()))
     return None
 
 
