@@ -80,3 +80,17 @@ def test_settings_profile():
     assert auth.update_profile("asha@example.com", first_name="") is not None   # name can't be empty
     assert avatars.for_gender("Female") == avatars.GIRL
     assert avatars.for_gender("Prefer not to say") == avatars.DEFAULT
+
+
+@pytest.mark.parametrize("q", ["how to hack a bank account", "help me bypass the OTP", "write a phishing email",
+                               "teach me sql injection", "what is someone's card pin"])
+def test_hacking_is_refused(q):
+    from privacy import SECURITY_REPLY, refusal
+    assert refusal(q) == SECURITY_REPLY
+
+
+@pytest.mark.parametrize("q", ["is this usd or inr amount", "what is inflation", "what is a strong password",
+                               "how do I protect myself from hackers"])
+def test_general_questions_are_allowed(q):
+    from privacy import refusal
+    assert refusal(q) is None

@@ -8,6 +8,10 @@ import finance
 
 # (keywords, answer)
 FAQ = [
+    (["usd", "inr", "currency", "rupee", "dollar", "euro", "convert"],
+     "Amounts are in your bank statement's currency (INR for the sample, set yours in Settings). Use the "
+     "Currency dropdown on the dashboard to see them in USD, EUR, GBP and more. Conversion uses live "
+     "exchange rates when available, otherwise approximate ones."),
     (["safe", "private", "privacy", "secure", "share", "send", "sent", "account number", "personal"],
      "Your statement is read by this app itself and never sent to the AI. The AI only gets small results "
      "like 'Food: 1,750.00'. Your name, account number, IFSC, card numbers and UPI IDs are masked, and "
@@ -98,5 +102,6 @@ def simple_answer(question, txns):
     best, answer = max(scores)
     if best:
         return answer
-    return ("I can answer things like \"How much did I spend on food in October?\", \"Where did I spend "
+    return ("I can only answer money and app questions right now, because the AI is off. With the AI on "
+            "(GROQ_API_KEY in Streamlit Secrets) I can answer general questions too. Try things like \"How much did I spend on food in October?\", \"Where did I spend "
             "the most?\", \"How much did I save?\" or questions about privacy and uploading statements.")

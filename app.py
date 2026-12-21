@@ -3,6 +3,7 @@
 
 import asyncio
 import base64
+import datetime
 import html
 import os
 
@@ -12,10 +13,11 @@ import streamlit as st
 import auth
 import avatars
 import charts
+import currency
 import finance
 import help_bot
 from agent import ask, build_agent, missing_key
-from privacy import RESTRICTED_REPLY, is_restricted
+from privacy import refusal
 
 st.set_page_config(page_title="Finance agent", page_icon="💸", layout="wide", initial_sidebar_state="collapsed")
 
@@ -89,6 +91,7 @@ profile = auth.get_profile(user)
 if not profile:  # account no longer exists (e.g. the app was restarted on Streamlit Cloud)
     st.session_state.clear()
     st.rerun()
+statement_cur = profile.get("statement_currency") or "INR"
 st.session_state.setdefault("chat", [])     # what's shown in the chat bot
 st.session_state.setdefault("history", [])  # what the AI remembers
 
@@ -102,12 +105,12 @@ except Exception:
 
 # ---------- chat bot (opens from the robot button) ----------
 def get_reply(question):
-    if is_restricted(question):
-        return RESTRICTED_REPLY
+    if reply := refusal(question):
+        return reply
     if missing_key() or not txns:
         return help_bot.simple_answer(question, txns)
     async def run():
-        agent = await build_agent(path)
+        agent = await build_agent(path, statement_cur)
         return await ask(agent, st.session_state.history, question, [holder])
     try:
         st.session_state.history = asyncio.run(run())
@@ -167,11 +170,13 @@ def settings():
         gender = st.selectbox("Gender (sets your profile picture)", GENDERS,
                               index=GENDERS.index(profile["gender"]) if profile["gender"] in GENDERS else 0)
         city = st.text_input("City", profile["city"])
-        budget = st.number_input("Monthly budget", min_value=0, step=1000,
+        cur_list = list(currency.CURRENCIES)
+        stmt_cur = st.selectbox("My bank statement is in", cur_list, index=cur_list.index(statement_cur))
+        budget = st.number_input(f"Monthly budget ({stmt_cur})", min_value=0, step=1000,
                                  value=int(float(profile["monthly_budget"] or 0)))
         if st.form_submit_button("Save", type="primary", use_container_width=True):
             error = auth.update_profile(user, first_name=first, last_name=last, gender=gender,
-                                        city=city, monthly_budget=budget)
+                                        city=city, monthly_budget=budget, statement_currency=stmt_cur)
             if error:
                 st.error(error)
             else:
@@ -209,8 +214,10 @@ st.divider()
 # ---------- dashboard ----------
 st.subheader(f"Welcome back, {profile['first_name']} 👋")
 
-uploaded = st.file_uploader("Upload your bank statement (PDF or CSV)", type=["pdf", "csv"])
-if uploaded and st.session_state.get("uploaded_name") != uploaded.name:
+# upload file + Send
+c1, c2 = st.columns([5, 1], vertical_alignment="bottom")
+uploaded = c1.file_uploader("Upload your bank statement (PDF or CSV)", type=["pdf", "csv"])
+if c2.button("Send", type="primary", use_container_width=True, disabled=uploaded is None):
     auth.save_statement(user, uploaded.name, uploaded.getvalue())  # saved in this user's own folder
     st.session_state.uploaded_name = uploaded.name
     st.session_state.chat, st.session_state.history = [], []
@@ -218,58 +225,97 @@ if uploaded and st.session_state.get("uploaded_name") != uploaded.name:
 
 if not txns:
     st.error("Couldn't read that statement. The app expects a table with Date, Description, Debit and Credit columns.")
-else:
-    name = st.session_state.get("uploaded_name", "your statement") if auth.statement_path(user) else "the fake sample statement"
-    st.success(f"Using **{name}**: {len(txns)} transactions, {txns[0]['date']} to {txns[-1]['date']}.")
-
+    st.stop()
+name = st.session_state.get("uploaded_name", "your statement") if auth.statement_path(user) else "the fake sample statement"
+st.success(f"Using **{name}**: {len(txns)} transactions, {txns[0]['date']} to {txns[-1]['date']}.")
 if auth.statement_path(user) and st.button("Delete my statement"):
     auth.delete_statement(user)
     st.session_state.pop("uploaded_name", None)
     st.session_state.chat, st.session_state.history = [], []
     st.rerun()
 
-if txns:
-    income = sum(t["amount"] for t in txns if t["type"] == "credit")
-    spent = sum(t["amount"] for t in txns if t["type"] == "debit")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Money in", finance.money(income))
-    c2.metric("Money out", finance.money(spent))
-    c3.metric("Saved", finance.money(income - spent))
+# how do you want to check + currency
+st.markdown("#### How do you want to check?")
+left, right = st.columns([3, 1])
+with left:
+    mode = st.segmented_control("Show by", ["Day", "Month", "Year", "Up to a date"], default="Month",
+                                label_visibility="collapsed") or "Month"
+    dates = [datetime.date.fromisoformat(t["date"]) for t in txns]
+    if mode == "Day":
+        value = st.selectbox("Day of the week", finance.WEEKDAYS)
+        label = f"every {value}"
+    elif mode == "Month":
+        years = sorted({d.year for d in dates}, reverse=True)
+        m1, m2 = st.columns(2)
+        latest = max(dates)
+        month = m1.selectbox("Month", finance.MONTH_NAMES, index=latest.month - 1)
+        year = m2.selectbox("Year", years)
+        value, label = (month, year), f"{month} {year}"
+    elif mode == "Year":
+        value = st.selectbox("Year", [str(y) for y in sorted({d.year for d in dates}, reverse=True)])
+        label = value
+    else:
+        value = st.date_input("Up to", datetime.date.today())  # today by default, so it's always up to date
+        label = f"up to {value:%d %b %Y}"
+with right:
+    cur_list = list(currency.CURRENCIES)
+    show_cur = st.selectbox("Currency", cur_list, index=cur_list.index(statement_cur))
 
-    budget = float(profile["monthly_budget"] or 0)
-    if budget:
-        last_month = max(t["month"] for t in txns)
-        used = sum(t["amount"] for t in txns if t["month"] == last_month and t["type"] == "debit")
-        st.write(f"**Budget for {help_bot.pretty(last_month)}:** {finance.money(used)} of {finance.money(budget)}")
-        st.progress(min(used / budget, 1.0))
-        if used > budget:
-            st.warning("You went over your monthly budget.")
+rate, live = currency.get_rate(statement_cur, show_cur)
+sym = currency.CURRENCIES[show_cur]
+if show_cur != statement_cur:
+    st.caption(f"1 {statement_cur} = {rate:.4f} {show_cur} " + ("(live rate)" if live else "(approximate rate)"))
 
-    # ---------- graphs ----------
-    months = sorted({t["month"] for t in txns})
-    pick = st.segmented_control("Show", ["All months"] + [charts.month_label(m) for m in months],
-                                default="All months")
-    shown = [t for t in txns if pick in (None, "All months") or charts.month_label(t["month"]) == pick]
+picked = finance.filter_period(txns, mode, value)
+converted = [dict(t, amount=t["amount"] * rate) for t in picked]
+all_converted = [dict(t, amount=t["amount"] * rate) for t in txns]
 
+income = sum(t["amount"] for t in converted if t["type"] == "credit")
+spent = sum(t["amount"] for t in converted if t["type"] == "debit")
+c1, c2, c3 = st.columns(3)
+c1.metric(f"Money In ({label})", currency.fmt(income, show_cur))
+c2.metric("Money Out", currency.fmt(spent, show_cur))
+c3.metric("Saved", currency.fmt(income - spent, show_cur))
+
+budget = float(profile["monthly_budget"] or 0) * rate
+if budget and mode == "Month":
+    st.write(f"**Budget for {label}:** {currency.fmt(spent, show_cur)} of {currency.fmt(budget, show_cur)}")
+    st.progress(min(spent / budget, 1.0))
+    if spent > budget:
+        st.warning("You went over your monthly budget.")
+
+# ---------- graphs ----------
+if not any(t["type"] == "debit" for t in converted):
+    st.info(f"No spending found for {label}.")
+else:
     left, right = st.columns(2)
     with left:
-        st.markdown("**Where your money went**")
-        st.plotly_chart(charts.category_donut(shown), use_container_width=True)
+        st.markdown(f"**Where your money went** ({label})")
+        st.plotly_chart(charts.category_donut(converted, sym), use_container_width=True)
     with right:
-        st.markdown("**Top places you spent**")
-        st.plotly_chart(charts.top_merchants(shown), use_container_width=True)
+        st.markdown(f"**Top places you spent** ({label})")
+        st.plotly_chart(charts.top_merchants(converted, sym=sym), use_container_width=True)
 
-    left, right = st.columns(2)
-    with left:
-        st.markdown("**Money in vs money out**")
-        st.plotly_chart(charts.income_vs_spending(txns), use_container_width=True)
-    with right:
-        st.markdown("**Spending through the month**")
-        st.plotly_chart(charts.spending_pace(txns), use_container_width=True)
+left, right = st.columns(2)
+with left:
+    st.markdown("**Money in vs money out, by month**")
+    st.plotly_chart(charts.income_vs_spending(all_converted, sym), use_container_width=True)
+with right:
+    st.markdown("**Spending through the month**")
+    st.plotly_chart(charts.spending_pace(all_converted, sym), use_container_width=True)
 
-    with st.expander("See all transactions"):
-        table = pd.DataFrame(shown)[["date", "merchant", "category", "amount", "type"]]
-        st.dataframe(table, hide_index=True, use_container_width=True)
+left, right = st.columns(2)
+with left:
+    st.markdown("**Which days you spend the most**")
+    st.plotly_chart(charts.by_weekday(all_converted, sym), use_container_width=True)
+with right:
+    st.markdown(f"**Transactions** ({label})")
+    if converted:
+        table = pd.DataFrame(converted)[["date", "merchant", "category", "amount", "type"]]
+        st.dataframe(table, hide_index=True, use_container_width=True, height=300,
+                     column_config={"amount": st.column_config.NumberColumn(f"amount ({show_cur})", format="%.2f")})
+    else:
+        st.write("No transactions.")
 
 st.caption("Have a question? Click the robot at the bottom right.")
 

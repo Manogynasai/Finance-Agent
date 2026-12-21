@@ -130,3 +130,24 @@ def list_transactions(txns, category, month=None):
             if t["category"].lower() == category.lower() and (month is None or t["month"] == month)]
     # note: no raw description here, just the safe fields
     return "\n".join(f"{t['date']}  {t['merchant']}  {money(t['amount'])}  {t['type']}" for t in rows) or "Nothing found."
+
+
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August",
+               "September", "October", "November", "December"]
+
+
+def filter_period(txns, mode, value):
+    """Pick the transactions for the period chosen on the dashboard.
+    mode: "Day" (value = weekday name), "Month" (value = (month name, year)),
+          "Year" (value = year as text), "Up to a date" (value = a date)."""
+    from datetime import date as _date
+    out = []
+    for t in txns:
+        d = _date.fromisoformat(t["date"])
+        if (mode == "Day" and WEEKDAYS[d.weekday()] == value) or \
+           (mode == "Month" and (MONTH_NAMES[d.month - 1], d.year) == value) or \
+           (mode == "Year" and str(d.year) == value) or \
+           (mode == "Up to a date" and d <= value) or mode == "All":
+            out.append(t)
+    return out

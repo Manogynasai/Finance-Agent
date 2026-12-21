@@ -21,16 +21,18 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 
 import finance
 import help_bot
-from privacy import RESTRICTED_REPLY, is_restricted, mask
+from privacy import mask, refusal
 
 load_dotenv()
 
 SYSTEM_PROMPT = (
-    "You are the assistant in a personal finance web app. Answer questions about the user's spending "
-    "using the tools (never guess numbers; months look like 2026-10), and answer questions about how the "
-    "app works using the facts below. Keep answers short and friendly. Never share account numbers, card "
-    "numbers, UPI IDs or personal details, or anything about other users; reply 'Restricted information'."
-    "\n\nFacts about the app:\n" + help_bot.FAQ_TEXT
+    "You are a friendly assistant in a personal finance web app. You can answer any normal question: "
+    "general knowledge, money tips, currencies, how the app works, and questions about the user's own "
+    "spending. For the user's spending, always use the tools for numbers, never guess; months look like 2026-10. "
+    "Amounts in the tools are in the statement's currency, {currency}. Keep answers short and clear.\n"
+    "Never share account numbers, card numbers, UPI IDs, passwords or other personal details, or anything "
+    "about other users: reply 'Restricted information'. Never help with hacking, breaking into accounts, "
+    "phishing, stealing or getting around security: reply 'Restricted'.\n\nFacts about the app:\n" + help_bot.FAQ_TEXT
 )
 
 
@@ -45,7 +47,7 @@ def missing_key():
     return key if key and not os.getenv(key) else None
 
 
-async def build_agent(statement_path):
+async def build_agent(statement_path, currency="INR"):
     # start mcp_server.py as a subprocess and connect to it over stdio
     client = MultiServerMCPClient({
         "finance": {
@@ -57,14 +59,14 @@ async def build_agent(statement_path):
     })
     tools = await client.get_tools()
     llm = init_chat_model(os.getenv("LLM", DEFAULT_LLM), temperature=0)
-    return create_agent(llm, tools, system_prompt=SYSTEM_PROMPT)
+    return create_agent(llm, tools, system_prompt=SYSTEM_PROMPT.format(currency=currency))
 
 
 async def ask(agent, messages, question, names):
     """Send a question (masked first) and return the updated chat history."""
-    if is_restricted(question):
+    if reply := refusal(question):
         # refuse without even sending it to the LLM
-        return messages + [HumanMessage(mask(question, names)), AIMessage(RESTRICTED_REPLY)]
+        return messages + [HumanMessage(mask(question, names)), AIMessage(reply)]
     messages = messages + [{"role": "user", "content": mask(question, names)}]
     result = await agent.ainvoke({"messages": messages})
     return result["messages"]

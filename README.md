@@ -40,6 +40,8 @@ Bank statements have your name, account number, IFSC, UPI ids etc. None of that 
 - each user's statement is saved in their own folder in `user_data/` (named with a hash of their email), and the app only ever loads the logged-in user's file. Users can delete it any time
 - if anyone asks either chat for bank details (account number, IFSC, card, UPI id...) or about another user, it replies "Restricted information". This check happens before the question reaches the LLM, and the tools can't return those details anyway
 - after logging in there's a dashboard: profile picture and name at the top (the picture follows the gender chosen in Settings), Settings for more details like city and a monthly budget, Logout, and a robot button at the bottom right that opens the chat bot
+- "How do you want to check?" filters the dashboard by day of the week, month, year, or everything up to a date (today by default), and a Currency dropdown converts amounts (`currency.py`, live rates from the free Frankfurter API, approximate rates if it's unreachable)
+- the chat bot answers general questions too (when the AI key is set), but refuses requests for personal/bank details and anything about hacking or getting around security
 - the dashboard has Plotly graphs (`charts.py`): where your money went (donut), top places you spent, money in vs money out per month, and spending through the month, with a month filter
 - this is demo-level login: there's no password reset or rate limiting yet
 

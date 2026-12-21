@@ -75,3 +75,16 @@ def test_charts_build():
         assert fig.data  # each chart has something to draw
     labels = list(charts.category_donut(txns).data[0].labels)
     assert labels[0] == "Rent" and labels[-1] == "Other"   # fixed order, small ones folded
+
+
+def test_filter_period_and_currency():
+    import datetime
+    import currency
+    assert len(finance.filter_period(txns, "Month", ("October", 2026))) == 18
+    assert len(finance.filter_period(txns, "Year", "2026")) == 34
+    assert len(finance.filter_period(txns, "Up to a date", datetime.date(2026, 10, 31))) == 18
+    mondays = finance.filter_period(txns, "Day", "Monday")
+    assert mondays and all(datetime.date.fromisoformat(t["date"]).weekday() == 0 for t in mondays)
+    rate, _ = currency.get_rate("INR", "USD")
+    assert 0 < rate < 1
+    assert currency.fmt(1750, "INR") == "₹1,750.00"
