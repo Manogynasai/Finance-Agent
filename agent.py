@@ -62,6 +62,22 @@ async def build_agent(statement_path, currency="INR"):
     return create_agent(llm, tools, system_prompt=SYSTEM_PROMPT.format(currency=currency))
 
 
+def guess_columns(column_names):
+    """For a statement layout the app doesn't know: ask the LLM which column is which.
+    Only the column NAMES are sent (like 'Posted', 'Payee', 'Out'), never any rows or amounts."""
+    import json
+    prompt = ("These are the column names of a bank statement table: " + json.dumps(column_names) +
+              "\nReply with only a JSON object mapping these keys to one of the names above: "
+              '"date", "description", and either "debit" and "credit" (money out / money in columns) '
+              'or "amount" (one column, negative = money out). Leave out keys that have no column.')
+    try:
+        llm = init_chat_model(os.getenv("LLM", DEFAULT_LLM), temperature=0)
+        text = llm.invoke(prompt).text
+        return json.loads(text[text.index("{"):text.rindex("}") + 1])
+    except Exception:
+        return {}
+
+
 async def ask(agent, messages, question, names):
     """Send a question (masked first) and return the updated chat history."""
     if reply := refusal(question):

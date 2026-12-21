@@ -16,6 +16,11 @@ FAQ = [
     (["forgot", "reset password", "forgot password", "reset link", "lost password"],
      "Click 'Forgot password?' on the Login tab, enter your account's email and click 'Send reset link'. "
      "Open the link in the email, type your new password twice and click Save. The link works once, for 30 minutes."),
+    (["format", "my bank", "not working", "couldn't read", "us bank", "chase", "any bank", "locked", "statement password"],
+     "The app reads PDF or CSV statements from banks in any country: India, the US, the UK, Europe and more. "
+     "It understands the usual column names (Date, Txn Date, Narration, Description, Withdrawals, Deposits, "
+     "Amount...), US and Indian date styles, and works out the currency. If the PDF is locked, it asks for the "
+     "password (never saved). Scanned photos of statements can't be read; download the PDF from online banking."),
     (["which bank", "bank name", "sbi", "hdfc", "icici"],
      "The app reads the top of your statement (the bank's name or IFSC code) and shows which bank it's from, "
      "like SBI, HDFC Bank or ICICI Bank. That's only shown to you."),

@@ -17,7 +17,8 @@ import currency
 import finance
 import help_bot
 import mailer
-from agent import ask, build_agent, missing_key
+import reader
+from agent import ask, build_agent, guess_columns, missing_key
 from privacy import refusal
 
 st.set_page_config(page_title="Finance agent", page_icon="💸", layout="wide", initial_sidebar_state="collapsed")
@@ -181,6 +182,10 @@ path = auth.statement_path(user) or "sample_statement.pdf"
 try:
     txns, holder = finance.load_statement(path)
     bank = finance.bank_of_statement(path)
+    # the currency written on the statement wins over the one picked in Settings
+    statement_cur = finance.currency_of_statement(path) or statement_cur
+    if statement_cur not in currency.CURRENCIES:
+        statement_cur = "INR"
 except Exception:
     txns, holder, bank = [], "", ""
 
@@ -297,20 +302,54 @@ st.divider()
 st.subheader(f"Welcome back, {profile['first_name']} 👋")
 
 # upload file + Send
+HELP = ("If it still doesn't work, tell us your bank's name and the column names at the top of the "
+        "transactions table (for example: Txn Date, Narration, Withdrawal Amt, Deposit Amt, Balance). "
+        "Please don't share the statement itself.")
 c1, c2 = st.columns([5, 1], vertical_alignment="bottom")
 uploaded = c1.file_uploader("Upload your bank statement (PDF or CSV)", type=["pdf", "csv"])
+if st.session_state.get("needs_pdf_password"):
+    st.text_input("This PDF is locked. Enter its password (it is not saved anywhere)", type="password", key="pdf_password")
+    st.caption("Banks often use something like the first 4 letters of your name + your date of birth. "
+               "Check the email the statement came with.")
 if c2.button("Send", type="primary", use_container_width=True, disabled=uploaded is None):
-    auth.save_statement(user, uploaded.name, uploaded.getvalue())  # saved in this user's own folder
-    st.session_state.uploaded_name = uploaded.name
-    st.session_state.chat, st.session_state.history = [], []
-    st.rerun()
+    try:
+        rows, header = reader.read_statement(uploaded.getvalue(), uploaded.name, st.session_state.get("pdf_password", ""),
+                                             ask_columns=None if missing_key() else guess_columns)
+    except reader.NeedsPassword:
+        if st.session_state.get("pdf_password"):
+            st.error("That password didn't open the PDF. Please try again.")
+        st.session_state.needs_pdf_password = True
+        if not st.session_state.get("pdf_password"):
+            st.rerun()
+    except reader.StatementError as e:
+        st.error(f"Sorry, I couldn't read **{uploaded.name}**. {e}")
+        st.caption(HELP)
+    except Exception:
+        st.error(f"Sorry, I couldn't read **{uploaded.name}**. Its layout is new to me.")
+        st.caption(HELP)
+    else:
+        # keep only a tidy copy: bank, name (to hide it from the AI) and transactions. No account number.
+        bank = finance.find_bank(header)
+        # the name is only kept so it can be hidden from the AI. If the statement doesn't label it, use the account's name.
+        holder = finance.find_name(header) or f"{profile['first_name']} {profile['last_name']}"
+        tidy = reader.to_simple_csv(rows, bank, holder, finance.find_currency(header, bank))
+        auth.save_statement(user, "statement.csv", tidy.encode())  # saved in this user's own folder
+        st.session_state.uploaded_name = uploaded.name
+        st.session_state.needs_pdf_password = False
+        st.session_state.pop("pdf_password", None)
+        st.session_state.chat, st.session_state.history = [], []
+        st.rerun()
 
 if not txns:
-    st.error("Couldn't read that statement. The app expects a table with Date, Description, Debit and Credit columns.")
+    st.error("Sorry, I couldn't read your saved statement. Please delete it and upload it again.")
+    if st.button("Delete my statement"):
+        auth.delete_statement(user)
+        st.rerun()
     st.stop()
 name = st.session_state.get("uploaded_name", "your statement") if auth.statement_path(user) else "the fake sample statement"
 st.success(f"Using **{name}**: {len(txns)} transactions, {txns[0]['date']} to {txns[-1]['date']}.")
-st.markdown(f"🏦 This statement belongs to **{bank}**." if bank else "🏦 Couldn't tell which bank this statement is from.")
+st.markdown((f"🏦 This statement belongs to **{bank}**." if bank else "🏦 Couldn't tell which bank this statement is from.")
+            + f" Amounts are in **{statement_cur}**.")
 if auth.statement_path(user) and st.button("Delete my statement"):
     auth.delete_statement(user)
     st.session_state.pop("uploaded_name", None)

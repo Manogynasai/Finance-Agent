@@ -2,13 +2,12 @@
 # Reads the bank statement (CSV or PDF) and does all the maths locally.
 # The LLM never sees the raw file, only the small results from these functions.
 
-import csv
 import hashlib
 import re
 import urllib.parse
 from collections import defaultdict
 
-import pdfplumber
+import reader
 
 # keyword in the description -> (merchant, category)
 MERCHANTS = {
@@ -29,34 +28,113 @@ MERCHANTS = {
     "ATM": ("ATM", "Cash"),
     "SALARY": ("Salary", "Income"),
     "INTEREST": ("Interest", "Income"),
+    "ZEPTO": ("Zepto", "Groceries"),
+    "BLINKIT": ("Blinkit", "Groceries"),
+    "DMART": ("DMart", "Groceries"),
+    "FLIPKART": ("Flipkart", "Shopping"),
+    "AJIO": ("Ajio", "Shopping"),
+    "RAPIDO": ("Rapido", "Transport"),
+    "MAKEMYTRIP": ("MakeMyTrip", "Travel"),
+    "JIO": ("Jio", "Bills"),
+    "SPOTIFY": ("Spotify", "Entertainment"),
+    "HOTSTAR": ("Hotstar", "Entertainment"),
+    "DOMINOS": ("Domino's", "Food"),
+    "STARBUCKS": ("Starbucks", "Food"),
+    "EMI": ("Loan EMI", "Loans"),
+    "CHARGES": ("Bank charges", "Bills"),
+    "NWD": ("ATM", "Cash"),
 }
+
+# words that tell us the kind of shop, for shops we don't know by name (matched as whole words)
+CATEGORY_WORDS = {
+    "Groceries": ["WAL-MART", "WALMART", "WINCO", "KROGER", "COSTCO", "ALDI", "SAFEWAY", "PUBLIX", "H-E-B", "HEB",
+                  "TRADER JOE", "WHOLE FOODS", "SPROUTS", "TESCO", "SAINSBURY", "GROCERY", "SUPERMARKET", "MART"],
+    "Food": ["RESTAURANT", "ROADHOUSE", "GRILL", "CAFE", "COFFEE", "PIZZA", "BURGER", "KITCHEN", "DINER", "BAR",
+             "STARBUCKS", "MCDONALD", "CHIPOTLE", "TACO", "SUBWAY", "WENDY", "CHICK-FIL-A", "DOORDASH", "GRUBHUB",
+             "OLIVE GARDEN", "NAMASTE", "BIRYANI", "7-ELEVEN", "DUNKIN", "PANERA", "BAKERY"],
+    "Transport": ["UBER", "LYFT", "PARKING", "RACETRAC", "SHELL", "EXXON", "CHEVRON", "QT", "QUIKTRIP", "VALERO",
+                  "MOBIL", "BP", "GAS", "FUEL", "TRANSIT", "METRO", "TOLL"],
+    "Entertainment": ["CINEMARK", "AMC", "CINEMA", "THEATRE", "THEATER", "SPOTIFY", "NETFLIX", "HULU", "STEAM",
+                      "PLAYSTATION", "XBOX"],
+    "Shopping": ["TARGET", "AMAZON", "AMZN", "BEST BUY", "IKEA", "EBAY", "MACY", "NIKE", "APPLE.COM", "APPLE"],
+    "Bills": ["VERIZON", "AT&T", "T-MOBILE", "COMCAST", "XFINITY", "SPECTRUM", "ELECTRIC", "UTILITY", "INSURANCE",
+              "GEICO", "PROGRESSIVE", "FEE", "CHARGE"],
+    "Health": ["CVS", "WALGREENS", "PHARMACY", "CLINIC", "HOSPITAL", "DENTAL", "MEDICAL"],
+    "Income": ["PAYROLL", "DIRECT DEP", "SALARY", "INTEREST PAYMENT", "BONUS"],
+}
+PEOPLE_APPS = ("ZELLE", "VENMO", "CASH APP", "PAYPAL", "ONLINE TRANSFER", "WIRE TRANSFER", "INTERAC")
+CARD_WORDS = r"(?:(?:RECURRING\s+)?(?:DEBIT\s+)?CARD\s+PURCHASE(?:\s+WITH\s+PIN)?|POS\s+PURCHASE|POS\s+DEBIT|PURCHASE\s+AUTHORIZED\s+ON)"
+
+
+def words_of(description):
+    return re.sub(r"[/\-.@_*:]", " ", description.upper()).split()
+
+
+def card_purchase(description):
+    """For card payments like 'Card Purchase 01/14 Texas Roadhouse #123 Denton TX Card 1234',
+    returns (shop name, 'Denton, TX') or None."""
+    m = re.search(CARD_WORDS + r"\s+(?:\d{1,2}/\d{1,2}\s+)?(.*)", description, re.I)
+    if not m:
+        return None
+    rest = re.sub(r"^(TST|SQ|SP|PY|DD|PAYPAL)\s?\*\s?", "", m.group(1).strip(), flags=re.I)
+    rest = re.sub(r"\s+Card\s*\d*\s*$", "", rest, flags=re.I)
+    place = re.search(r"\s([A-Z][A-Za-z]+(?: [A-Z][A-Za-z]+)?)\s+([A-Z]{2})$", rest)
+    name_part = rest[:place.start()] if place else rest
+    words = []
+    for word in name_part.split():
+        if words and re.search(r"[#\d*]", word):
+            break
+        words.append(re.sub(r"\d+$", "", word.strip("*")) or word)
+    shop = " ".join(words[:3]).strip() or "Card purchase"
+    return shop.title() if shop.isupper() else shop, (f"{place.group(1)}, {place.group(2)}" if place else "")
 
 
 def categorize(description):
-    words = description.upper().replace("/", " ").replace(".", " ").split()
+    words = words_of(description)
+    upper = description.upper()
     for keyword, value in MERCHANTS.items():
         if keyword in words:
             return value
-    if description.startswith(("UPI", "NEFT", "IMPS")):
-        return ("Transfer to a person", "Transfers")  # we don't keep their name
-    return ("Other", "Other")
+    if {"UPI", "NEFT", "IMPS", "RTGS"} & set(words) or any(app in upper for app in PEOPLE_APPS):
+        return ("Transfer to a person", "Transfers")  # we don't keep their name here
+    card = card_purchase(description)
+    shop = card[0] if card else "Other"
+    for category, keys in CATEGORY_WORDS.items():
+        if any(re.search(r"(?<![\w-])" + re.escape(k) + r"(?![A-Za-z-])", upper) for k in keys):
+            return (shop if card else category, category)
+    return (shop, "Other")
 
 
-NOT_NAMES = {"RENT", "DR", "CR", "UPI", "NEFT", "IMPS", "RTGS"}
+NOT_NAMES = {"RENT", "DR", "CR", "UPI", "NEFT", "IMPS", "RTGS", "TO", "BY", "TRANSFER", "PAYMENT", "SENT",
+             "RECEIVED", "P2A", "P2M", "PAY", "INB", "MOB", "IB", "FROM", "REF", "NA", "OK"}
 
 
 def other_person(description):
     """For a payment to or from a person, their name as written on your statement, e.g. 'Priya Sharma'.
     It's shown only to you in the table, and never sent to the AI."""
-    if not description.startswith(("UPI", "NEFT", "IMPS", "RTGS")):
+    app = re.search(r"\b(?:ZELLE|VENMO|CASH APP|PAYPAL|INTERAC)\b.*?\b(?:FROM|TO)\s+([A-Za-z][A-Za-z .'-]*?)(?=\s+\S*\d|\s*$)",
+                    description, re.I)
+    if app:
+        return app.group(1).strip().title()
+    m = re.search(r"\b(UPI|NEFT|IMPS|RTGS)\b", description.upper())
+    if not m:
         return ""
-    for part in description.split("/")[3:]:
-        if re.fullmatch(r"[A-Za-z][A-Za-z .]+", part) and part.upper() not in NOT_NAMES:
+    for part in re.split(r"[/\-]", description[m.start():]):
+        part = part.strip()
+        if (re.fullmatch(r"[A-Za-z][A-Za-z .]+", part) and len(part) > 2
+                and not set(part.upper().split()) & NOT_NAMES and part.upper() not in MERCHANTS
+                and part.upper() not in IFSC_BANKS):
             return part.title()
     return ""
 
 
 BANKS = {  # name on the statement -> short name
+    "JPMORGAN CHASE": "Chase", "CHASE": "Chase", "BANK OF AMERICA": "Bank of America", "WELLS FARGO": "Wells Fargo",
+    "CITIBANK": "Citibank", "CAPITAL ONE": "Capital One", "U.S. BANK": "U.S. Bank", "PNC BANK": "PNC Bank",
+    "TRUIST": "Truist", "TD BANK": "TD Bank", "DISCOVER BANK": "Discover", "ALLY BANK": "Ally Bank",
+    "AMERICAN EXPRESS": "American Express", "NAVY FEDERAL": "Navy Federal", "CHIME": "Chime", "SCHWAB": "Charles Schwab",
+    "BARCLAYS": "Barclays", "HSBC": "HSBC", "LLOYDS": "Lloyds", "NATWEST": "NatWest", "SANTANDER": "Santander",
+    "ROYAL BANK OF CANADA": "RBC", "SCOTIABANK": "Scotiabank", "DEUTSCHE BANK": "Deutsche Bank",
     "STATE BANK OF INDIA": "SBI", "SBI": "SBI", "HDFC BANK": "HDFC Bank", "ICICI BANK": "ICICI Bank",
     "AXIS BANK": "Axis Bank", "KOTAK MAHINDRA": "Kotak Mahindra Bank", "PUNJAB NATIONAL BANK": "PNB",
     "BANK OF BARODA": "Bank of Baroda", "CANARA BANK": "Canara Bank", "UNION BANK": "Union Bank of India",
@@ -69,6 +147,9 @@ IFSC_BANKS = {"SBIN": "SBI", "HDFC": "HDFC Bank", "ICIC": "ICICI Bank", "UTIB": 
 
 def find_bank(header):
     """Which bank the statement is from, using the bank's name or the IFSC code in the header."""
+    saved = re.search(r"^Bank: (.+)$", header, re.M)  # our own tidy copy of an uploaded statement
+    if saved:
+        return saved.group(1).strip()
     upper = header.upper()
     for name, short in BANKS.items():
         if re.search(r"\b" + name + r"\b", upper):
@@ -80,40 +161,47 @@ def find_bank(header):
     return line.group(1).strip().title() if line else ""
 
 
+US_BANKS = {"Chase", "Bank of America", "Wells Fargo", "Citibank", "Capital One", "U.S. Bank", "PNC Bank", "Truist",
+            "TD Bank", "Discover", "Ally Bank", "American Express", "Navy Federal", "Chime", "Charles Schwab"}
+UK_BANKS = {"Barclays", "Lloyds", "NatWest", "Santander"}
+
+
+def find_currency(text, bank=""):
+    """The statement's currency, from what's written on it or from the bank's country. '' if unsure."""
+    saved = re.search(r"^Currency: ([A-Z]{3})$", text, re.M)  # our own tidy copy
+    if saved:
+        return saved.group(1)
+    for code, signs in {"INR": r"₹|\bINR\b|\bRs\.?\s?\d", "GBP": r"£|\bGBP\b", "EUR": r"€|\bEUR\b",
+                        "CAD": r"C\$|\bCAD\b", "AUD": r"A\$|\bAUD\b", "SGD": r"S\$|\bSGD\b", "AED": r"\bAED\b",
+                        "USD": r"\$|\bUSD\b"}.items():
+        if re.search(signs, text):
+            return code
+    if bank in US_BANKS:
+        return "USD"
+    if bank in UK_BANKS:
+        return "GBP"
+    if bank in set(BANKS.values()) | set(IFSC_BANKS.values()):
+        return "INR"
+    return ""
+
+
 def bank_of_statement(path):
-    _, header = read_pdf(path) if path.lower().endswith(".pdf") else read_csv(path)
+    _, header = reader.read_statement(path, path)
     return find_bank(header)
+
+
+def currency_of_statement(path):
+    _, header = reader.read_statement(path, path)
+    return find_currency(header, find_bank(header))
 
 
 def find_name(text):
     """Find the account holder's name in the header text, e.g. 'Account Holder: Asha Verma' or 'Dear Asha Verma,'.
     We only keep it so privacy.py can make sure it never leaks."""
-    m = re.search(r"(?:Account Holder|Customer Name|Name|Dear)\s*:?\s*([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+)+)", text)
+    m = (re.search(r"(?:(?i:account holder|account name|customer name|customer|name)\s*:|Dear)\s*"
+                   r"(?:(?i:mr|mrs|ms|miss|shri|smt|dr)\.?\s+)?([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+)+)", text)
+         or re.search(r"^\s*(?i:mr|mrs|ms|miss|shri|smt)\.?\s+([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+)+)\s*$", text, re.M))
     return m.group(1) if m else ""
-
-
-def read_csv(path):
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("Date,"))
-    return list(csv.DictReader(lines[start:])), "\n".join(lines[:start])
-
-
-def read_pdf(path):
-    """Reads the transaction table from a PDF, locally. The PDF text is never sent anywhere."""
-    rows, header, columns = [], "", None
-    with pdfplumber.open(path) as pdf:
-        header = (pdf.pages[0].extract_text() or "").split("\nDate ")[0]  # only the top part, not the table
-        for page in pdf.pages:
-            for table in page.extract_tables():
-                for row in table:
-                    cells = [(cell or "").replace("\n", " ").strip() for cell in row]
-                    if cells and cells[0] == "Date":
-                        columns = cells  # the table's header row, e.g. Date, Description, Debit...
-                    # keep only real transaction rows (they start with a date like 01/10/2026)
-                    elif columns and re.match(r"\d{2}/\d{2}/\d{4}$", cells[0]):
-                        rows.append(dict(zip(columns, cells)))
-    return rows, header
 
 
 def payment_mode(description, location):
@@ -163,14 +251,18 @@ def load_statement(path):
     The header (name, account number, address) is only used to find the name,
     and is then thrown away.
     """
-    rows, header = read_pdf(path) if path.lower().endswith(".pdf") else read_csv(path)
+    rows, header = reader.read_statement(path, path)
 
     transactions = []
     for row in rows:
         description = row.get("Description", "")
         location = row.get("Location", "") or ""
-        debit = float((row.get("Debit") or "").replace(",", "") or 0)
-        credit = float((row.get("Credit") or "").replace(",", "") or 0)
+        card = card_purchase(description)
+        online = re.search(r"\bWEB\b|\.COM|RECURRING|ONLINE", description, re.I)
+        if not location and card and card[1] and not online:
+            location = f"{card[0]}, {card[1]}"  # shop name + city, for the map
+        debit = float(row.get("Debit") or 0)
+        credit = float(row.get("Credit") or 0)
         day, month, year = row["Date"].split("/")
         merchant, category = categorize(description)
         transactions.append({
@@ -181,7 +273,7 @@ def load_statement(path):
             "amount": debit or credit,
             "type": "debit" if debit else "credit",
             "mode": payment_mode(description, location),
-            "id": transaction_id(row["Date"], description, debit or credit),
+            "id": transaction_id(row["Date"], description, row.get("Debit") or row.get("Credit")),
             "location": "" if category == "Transfers" else location,
             "person": other_person(description) if category in ("Transfers", "Rent") else "",
             "raw": description,  # only used locally, never sent
