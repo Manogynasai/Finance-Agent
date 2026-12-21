@@ -55,35 +55,37 @@ if "user" not in st.session_state:
         st.markdown("<style>.st-key-su_pw [data-baseweb='input'], .st-key-su_pw2 [data-baseweb='input']"
                     "{border: 2px solid #e5484d !important}</style>", unsafe_allow_html=True)
 
-    with st.container(border=True):
-        login_tab, signup_tab = st.tabs(["Login", "Create Account"])
-        with login_tab:
-            with st.form("login"):
-                email = st.text_input("Username", placeholder="Your email")
-                password = st.text_input("Password", type="password")
-                if st.form_submit_button("Login", type="primary", use_container_width=True):
-                    first_name = auth.login(email, password)
-                    if first_name:
-                        st.session_state.user = email.strip().lower()
-                        st.session_state.first_name = first_name
-                        st.rerun()
-                    else:
-                        st.error("Wrong username or password")
-        with signup_tab:
-            with st.form("signup"):
-                c1, c2 = st.columns(2)
-                c1.text_input("First name", key="su_first")
-                c2.text_input("Last name", key="su_last")
-                st.text_input("Email", key="su_email", placeholder="you@example.com")
-                st.text_input("Password", type="password", key="su_pw")
-                st.caption("Password must be at least 8 characters and contain a number and a special character (like ! @ # $).")
-                st.text_input("Re-type password", type="password", key="su_pw2")
-                st.form_submit_button("Create Account", type="primary", use_container_width=True,
-                                      on_click=create_account_clicked)
-            if st.session_state.get("su_error"):
-                st.error(st.session_state.su_error)
-            elif st.session_state.get("su_done"):
-                st.success("Account created! Go to the Login tab and use your email as the username.")
+    _, middle, _ = st.columns([1, 1.4, 1])  # keep the box in the middle, not the whole page
+    with middle:
+        with st.container(border=True):
+            login_tab, signup_tab = st.tabs(["Login", "Create Account"])
+            with login_tab:
+                with st.form("login"):
+                    email = st.text_input("Username", placeholder="Your email")
+                    password = st.text_input("Password", type="password")
+                    if st.form_submit_button("Login", type="primary", use_container_width=True):
+                        first_name = auth.login(email, password)
+                        if first_name:
+                            st.session_state.user = email.strip().lower()
+                            st.session_state.first_name = first_name
+                            st.rerun()
+                        else:
+                            st.error("Wrong username or password")
+            with signup_tab:
+                with st.form("signup"):
+                    c1, c2 = st.columns(2)
+                    c1.text_input("First name", key="su_first")
+                    c2.text_input("Last name", key="su_last")
+                    st.text_input("Email", key="su_email", placeholder="you@example.com")
+                    st.text_input("Password", type="password", key="su_pw")
+                    st.caption("Password must be at least 8 characters and contain a number and a special character (like ! @ # $).")
+                    st.text_input("Re-type password", type="password", key="su_pw2")
+                    st.form_submit_button("Create Account", type="primary", use_container_width=True,
+                                          on_click=create_account_clicked)
+                if st.session_state.get("su_error"):
+                    st.error(st.session_state.su_error)
+                elif st.session_state.get("su_done"):
+                    st.success("Account created! Go to the Login tab and use your email as the username.")
     st.stop()
 
 user = st.session_state.user
@@ -304,18 +306,53 @@ with right:
     st.markdown("**Spending through the month**")
     st.plotly_chart(charts.spending_pace(all_converted, sym), use_container_width=True)
 
-left, right = st.columns(2)
-with left:
-    st.markdown("**Which days you spend the most**")
-    st.plotly_chart(charts.by_weekday(all_converted, sym), use_container_width=True)
-with right:
-    st.markdown(f"**Transactions** ({label})")
-    if converted:
-        table = pd.DataFrame(converted)[["date", "merchant", "category", "amount", "type"]]
-        st.dataframe(table, hide_index=True, use_container_width=True, height=300,
-                     column_config={"amount": st.column_config.NumberColumn(f"amount ({show_cur})", format="%.2f")})
-    else:
-        st.write("No transactions.")
+st.markdown("**Which days you spend the most**")
+st.plotly_chart(charts.by_weekday(all_converted, sym), use_container_width=True)
+
+# ---------- transactions table (at the bottom) ----------
+st.markdown(f"#### Transactions ({label})")
+st.caption("Location is only shown for in-person payments at shops and ATMs. "
+           "Payments to people never show a location, so nobody's home address is exposed.")
+
+
+def table_row(t):
+    place, link = finance.where(t, profile.get("city") or "")
+    return {"Date": t["date"], "Transaction ID": t["id"], "Merchant": t["merchant"],
+            "Category": t["category"], "Payment mode": t["mode"], "Amount": t["amount"],
+            "Type": "Money in" if t["type"] == "credit" else "Money out",
+            "Location": place, "Map": link or ""}
+
+
+if converted:
+    table = pd.DataFrame([table_row(t) for t in converted])
+    st.dataframe(table, hide_index=True, use_container_width=True, column_config={
+        "Amount": st.column_config.NumberColumn(f"Amount ({show_cur})", format="%.2f"),
+        "Location": st.column_config.TextColumn("Location", width="medium"),
+        "Map": st.column_config.LinkColumn("Map", display_text="📍 View on map"),
+    })
+else:
+    st.write("No transactions.")
+
+# look up one transaction by its ID
+st.markdown("#### Find a transaction by ID")
+c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+wanted = c1.text_input("Transaction ID", placeholder="e.g. " + (txns[2]["id"] if len(txns) > 2 else "TXN1234ABCD"))
+c2.button("Find", use_container_width=True)
+if wanted.strip():
+    found = [t for t in all_converted if t["id"].lower() == wanted.strip().lower()]
+    if not found:
+        st.warning("No transaction with that ID in your statement.")
+    for t in found:
+        place, link = finance.where(t, profile.get("city") or "")
+        with st.container(border=True):
+            st.write(f"**{t['merchant']}** · {t['date']} · {currency.fmt(t['amount'], show_cur)} · "
+                     f"{t['category']} · {t['mode']}")
+            st.write(f"**Where:** {place}")
+            if link:
+                st.link_button("Open in Google Maps", link)
+                if not t["location"]:
+                    st.caption("Your statement doesn't say which branch, so this searches for the shop "
+                               "near the city in your Settings.")
 
 st.caption("Have a question? Click the robot at the bottom right.")
 

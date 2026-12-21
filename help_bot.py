@@ -8,6 +8,11 @@ import finance
 
 # (keywords, answer)
 FAQ = [
+    (["location", "map", "where was", "transaction id", "find a transaction", "online or in person"],
+     "Every transaction gets a Transaction ID (the bank's reference number when there is one) and is marked "
+     "Online or In person. For in-person payments at shops and ATMs, the Location column has a 'View on map' "
+     "link to Google Maps. Use 'Find a transaction by ID' at the bottom of the dashboard to look one up. "
+     "Payments to people never show a location, to protect their privacy."),
     (["usd", "inr", "currency", "rupee", "dollar", "euro", "convert"],
      "Amounts are in your bank statement's currency (INR for the sample, set yours in Settings). Use the "
      "Currency dropdown on the dashboard to see them in USD, EUR, GBP and more. Conversion uses live "

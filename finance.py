@@ -3,7 +3,9 @@
 # The LLM never sees the raw file, only the small results from these functions.
 
 import csv
+import hashlib
 import re
+import urllib.parse
 from collections import defaultdict
 
 import pdfplumber
@@ -51,22 +53,55 @@ def read_csv(path):
     with open(path, encoding="utf-8") as f:
         lines = f.read().splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("Date,"))
-    rows = [[r["Date"], r["Description"], r["Debit"], r["Credit"]] for r in csv.DictReader(lines[start:])]
-    return rows, "\n".join(lines[:start])
+    return list(csv.DictReader(lines[start:])), "\n".join(lines[:start])
 
 
 def read_pdf(path):
     """Reads the transaction table from a PDF, locally. The PDF text is never sent anywhere."""
-    rows, header = [], ""
+    rows, header, columns = [], "", None
     with pdfplumber.open(path) as pdf:
         header = pdf.pages[0].extract_text() or ""
         for page in pdf.pages:
             for table in page.extract_tables():
                 for row in table:
+                    cells = [(cell or "").replace("\n", " ").strip() for cell in row]
+                    if cells and cells[0] == "Date":
+                        columns = cells  # the table's header row, e.g. Date, Description, Debit...
                     # keep only real transaction rows (they start with a date like 01/10/2026)
-                    if row and re.match(r"\d{2}/\d{2}/\d{4}$", (row[0] or "").strip()):
-                        rows.append([(cell or "").replace("\n", " ").strip() for cell in row[:4]])
+                    elif columns and re.match(r"\d{2}/\d{2}/\d{4}$", cells[0]):
+                        rows.append(dict(zip(columns, cells)))
     return rows, header
+
+
+def payment_mode(description, location):
+    """Online or in person. A shop location on the statement, an ATM or cash means in person."""
+    text = description.upper()
+    if location or "ATM" in text or text.startswith("CASH"):
+        return "In person"
+    return "Online"
+
+
+def transaction_id(date, description, amount):
+    """The bank's reference number if the description has one, otherwise a short made-up ID."""
+    # only the reference right after UPI/NEFT/IMPS, so account or phone numbers are never used
+    ref = re.match(r"(UPI|NEFT|IMPS|RTGS)/(DR|CR)/([A-Z]?\d{10,})/", description)
+    if ref:
+        return ref.group(3)
+    return "TXN" + hashlib.sha1(f"{date}{description}{amount}".encode()).hexdigest()[:8].upper()
+
+
+def where(t, city=""):
+    """(text to show, Google Maps link or None) for where a payment was made.
+    Only in-person payments at shops or ATMs get a map. Payments to people never do,
+    so nobody's home address is ever shown."""
+    if t["category"] == "Transfers":
+        return "Person-to-person (not shown)", None
+    if t["type"] == "credit":
+        return "Money received", None
+    if t["mode"] == "Online":
+        return "Online payment", None
+    place = t["location"] or f"{t['merchant']} {city}".strip()
+    return place, "https://www.google.com/maps/search/?api=1&query=" + urllib.parse.quote(place)
 
 
 def load_statement(path):
@@ -78,10 +113,12 @@ def load_statement(path):
     rows, header = read_pdf(path) if path.lower().endswith(".pdf") else read_csv(path)
 
     transactions = []
-    for date, description, debit, credit in rows:
-        debit = float(debit.replace(",", "") or 0)
-        credit = float(credit.replace(",", "") or 0)
-        day, month, year = date.split("/")
+    for row in rows:
+        description = row.get("Description", "")
+        location = row.get("Location", "") or ""
+        debit = float((row.get("Debit") or "").replace(",", "") or 0)
+        credit = float((row.get("Credit") or "").replace(",", "") or 0)
+        day, month, year = row["Date"].split("/")
         merchant, category = categorize(description)
         transactions.append({
             "date": f"{year}-{month}-{day}",
@@ -90,6 +127,9 @@ def load_statement(path):
             "category": category,
             "amount": debit or credit,
             "type": "debit" if debit else "credit",
+            "mode": payment_mode(description, location),
+            "id": transaction_id(row["Date"], description, debit or credit),
+            "location": "" if category == "Transfers" else location,
             "raw": description,  # only used locally, never sent
         })
     return transactions, find_name(header)

@@ -25,8 +25,8 @@ story = [
     Paragraph("Statement period: 01/10/2026 to 30/11/2026", styles["Normal"]),
     Spacer(1, 12),
 ]
-data = [rows[0]] + [[r[0], Paragraph(r[1], small), r[2], r[3], r[4]] for r in rows[1:]]
-table = Table(data, colWidths=[60, 270, 60, 60, 70], repeatRows=1)
+data = [rows[0]] + [[r[0], Paragraph(r[1], small), r[2], r[3], r[4], Paragraph(r[5], small)] for r in rows[1:]]
+table = Table(data, colWidths=[55, 200, 50, 50, 60, 110], repeatRows=1)
 table.setStyle(TableStyle([
     ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
     ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
