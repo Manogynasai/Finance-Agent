@@ -292,10 +292,13 @@ def cash_entries(username):
         return []
 
 
-def add_cash(username, date, amount, spent_on, category="Other", paid_with="Cash", location=""):
-    """Returns an error message, or None if it was saved. date is 'YYYY-MM-DD'."""
-    if not spent_on.strip():
-        return "Please type what you spent the money on"
+def add_cash(username, date, amount, spent_on="", category="Other", paid_with="Cash", location="", currency="INR"):
+    """Returns an error message, or None if it was saved. date is 'YYYY-MM-DD'.
+    Date, amount and currency are needed; the rest is optional."""
+    if not date:
+        return "Please pick the date"
+    if not currency:
+        return "Please pick the currency"
     try:
         amount = round(float(amount), 2)
     except (TypeError, ValueError):
@@ -304,8 +307,9 @@ def add_cash(username, date, amount, spent_on, category="Other", paid_with="Cash
         return "The amount must be more than 0"
     entries = cash_entries(username)
     entries.append({"id": "CASH-" + secrets.token_hex(3).upper(), "date": str(date), "amount": amount,
-                    "spent_on": spent_on.strip()[:80], "category": category, "paid_with": paid_with,
-                    "location": location.strip()[:120]})
+                    "currency": currency, "spent_on": (spent_on or "").strip()[:80] or "Cash spending",
+                    "category": category, "paid_with": paid_with,
+                    "location": (location or "").strip()[:120]})
     with open(cash_path(username), "w") as f:
         json.dump(sorted(entries, key=lambda e: e["date"]), f, indent=1)
     return None

@@ -193,7 +193,11 @@ def test_cash_entries_add_and_delete(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     u = "a@example.com"
     assert auth.add_cash(u, "2026-11-23", 0, "x")
-    assert auth.add_cash(u, "2026-11-23", 10, "  ")
+    assert auth.add_cash(u, "", 10, "x")                    # date is required
+    assert auth.add_cash(u, "2026-11-23", 10, "x", currency="")  # currency is required
+    assert auth.add_cash(u, "2026-11-25", 5, "  ", currency="USD") is None  # "spent on" is optional
+    assert auth.cash_entries(u)[0]["spent_on"] == "Cash spending" and auth.cash_entries(u)[0]["currency"] == "USD"
+    auth.delete_cash(u)
     assert auth.add_cash(u, "2026-11-23", 10, "Tea", "Food") is None
     assert auth.add_cash(u, "2026-11-20", 99.5, "Bus", "Transport", location="Main St") is None
     entries = auth.cash_entries(u)

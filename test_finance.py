@@ -113,3 +113,12 @@ def test_cash_for_the_ai_has_no_typed_text():
     merged = finance.add_cash_spending(TXNS, entries, for_ai=True)
     out = finance.list_transactions(merged, "Shopping") + finance.top_merchants(merged, 50)
     assert "Priya" not in out and "Secret" not in out and "Cash: Shopping" in out
+
+
+def test_cash_in_another_currency_is_converted():
+    entries = [{"id": "CASH-1", "date": "2026-12-01", "amount": 10.0, "currency": "USD", "spent_on": "Lunch",
+                "category": "Food"}, {"id": "CASH-2", "date": "2026-12-02", "amount": 100.0, "spent_on": "Tea",
+                "category": "Food"}]
+    converted = finance.cash_in_currency(entries, "INR", lambda a, b: (90.0, False))
+    assert [e["amount"] for e in converted] == [900.0, 100.0]   # USD converted, no currency = statement's
+    assert converted[0]["original"] == (10.0, "USD")

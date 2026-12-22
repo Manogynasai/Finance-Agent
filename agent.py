@@ -55,7 +55,7 @@ async def build_agent(statement_path, currency="INR", cash_path=""):
             "command": sys.executable,
             "args": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_server.py")],
             "env": {"STATEMENT": os.path.abspath(statement_path),
-                    "CASH": os.path.abspath(cash_path) if cash_path else ""},
+                    "CASH": os.path.abspath(cash_path) if cash_path else "", "CURRENCY": currency},
         }
     })
     tools = await client.get_tools()

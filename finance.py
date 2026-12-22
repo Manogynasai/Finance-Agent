@@ -289,6 +289,17 @@ CASH_CATEGORIES = ["Food", "Groceries", "Transport", "Shopping", "Bills", "Healt
                    "Rent", "Other"]
 
 
+def cash_in_currency(entries, to_currency, get_rate):
+    """Converts each cash entry to the statement's currency (an entry can be in USD while the
+    statement is in INR). get_rate(from, to) -> (rate, is_live), like currency.get_rate."""
+    out = []
+    for e in entries:
+        cur = e.get("currency") or to_currency
+        rate = 1.0 if cur == to_currency else get_rate(cur, to_currency)[0]
+        out.append(dict(e, amount=round(e["amount"] * rate, 2), original=(e["amount"], cur)))
+    return out
+
+
 def add_cash_spending(txns, entries, for_ai=False):
     """Adds the cash you spent by hand to the statement's transactions.
 

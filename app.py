@@ -25,6 +25,8 @@ from agent import ask, build_agent, guess_columns, missing_key
 from privacy import refusal
 
 st.set_page_config(page_title="Finance agent", page_icon="💸", layout="wide", initial_sidebar_state="collapsed")
+# hide Streamlit's "Press Enter to submit form / apply" hints inside the boxes, they look cluttered
+st.markdown("<style>[data-testid='InputInstructions'] {display: none}</style>", unsafe_allow_html=True)
 
 # On Streamlit Cloud the key lives in Settings > Secrets. Copy it into the environment.
 try:
@@ -200,12 +202,14 @@ st.session_state.setdefault("history", [])  # what the AI remembers
 path = auth.statement_path(user) or "sample_statement.pdf"
 try:
     txns, holder = finance.load_statement(path)
-    txns = finance.add_cash_spending(txns, auth.cash_entries(user)) if txns else txns
     bank = finance.bank_of_statement(path)
     # the currency written on the statement wins over the one picked in Settings
     statement_cur = finance.currency_of_statement(path) or statement_cur
     if statement_cur not in currency.CURRENCIES:
         statement_cur = "INR"
+    # cash spent by hand, converted to the statement's currency, added without double counting
+    cash = finance.cash_in_currency(auth.cash_entries(user), statement_cur, currency.get_rate)
+    txns = finance.add_cash_spending(txns, cash) if txns else txns
 except Exception:
     txns, holder, bank = [], "", ""
 
@@ -479,21 +483,29 @@ if auth.statement_path(user) and st.button("Delete my statement"):
 @st.dialog("➕ Add cash expense")
 def add_cash_dialog():
     """For money spent by hand (cash), which the bank statement can't show."""
-    with st.form("cash_form", border=False):
-        when_spent = st.date_input("📅 Date", datetime.date.today(), min_value=datetime.date(1950, 1, 1),
-                                   max_value=datetime.date.today(), format="DD/MM/YYYY")
-        c1, c2 = st.columns(2)
-        amount = c1.number_input(f"Amount spent ({statement_cur})", min_value=0.0, step=1.0, format="%.2f")
-        paid_with = c2.selectbox("Paid with", ["Cash", "Gift card", "Other"])
-        spent_on = st.text_input("Spent on", placeholder="e.g. vegetables at the market, haircut, bus ticket")
-        category = st.selectbox("Category", finance.CASH_CATEGORIES)
-        location = st.text_input("Location (optional)", placeholder="e.g. Farmers Market, Denton TX")
-        st.caption("If you took this cash out at an ATM, it's taken off that withdrawal, so it isn't counted twice.")
-        if st.form_submit_button("Save", type="primary", use_container_width=True):
-            if error := auth.add_cash(user, when_spent.isoformat(), amount, spent_on, category, paid_with, location):
-                st.error(error)
-            else:
-                st.rerun()
+    # plain boxes, not a form, so there is no "Press Enter to submit form" hint. * = must be filled in
+    when_spent = st.date_input("📅 Date *", datetime.date.today(), min_value=datetime.date(1950, 1, 1),
+                               max_value=datetime.date.today(), format="DD/MM/YYYY")
+    c1, c2 = st.columns([2, 1])
+    amount = c1.number_input("Amount spent *", min_value=0.0, step=1.0, format="%.2f", value=None,
+                             placeholder="0.00")
+    cur_list = list(currency.CURRENCIES)
+    cash_cur = c2.selectbox("Currency *", cur_list, index=cur_list.index(statement_cur))
+    c3, c4 = st.columns(2)
+    paid_with = c3.selectbox("Paid with", ["Cash", "Gift card", "Other"])
+    category = c4.selectbox("Category", finance.CASH_CATEGORIES)
+    spent_on = st.text_input("Spent on (optional)", placeholder="e.g. vegetables at the market, haircut, bus ticket")
+    location = st.text_input("Location (optional)", placeholder="e.g. Farmers Market, Denton TX")
+    st.caption("If you took this cash out at an ATM, it's taken off that withdrawal, so it isn't counted twice. "
+               "A different currency is converted to your statement's currency.")
+    if st.button("Save", type="primary", use_container_width=True):
+        if not amount:
+            st.error("Please enter the amount spent.")
+        elif error := auth.add_cash(user, when_spent.isoformat() if when_spent else "", amount, spent_on,
+                                    category, paid_with, location, cash_cur):
+            st.error(error)
+        else:
+            st.rerun()
 
 
 h1, h2 = st.columns([3, 1], vertical_alignment="center")
@@ -650,7 +662,7 @@ else:
         c1.write(datetime.date.fromisoformat(e["date"]).strftime("%d %b %Y"))
         c2.write(f"**{e['spent_on']}**" + (f"  ·  📍 {e['location']}" if e.get("location") else ""))
         c3.write(f"{e['category']} · {e.get('paid_with', 'Cash')}")
-        c4.write(currency.fmt(e["amount"] * rate, show_cur))
+        c4.write(currency.fmt(e["amount"], e.get("currency") or statement_cur))
         if c5.button("🗑️ Delete", key=f"delcash-{e['id']}", use_container_width=True):
             auth.delete_cash(user, e["id"])
             st.rerun()

@@ -16,7 +16,9 @@ txns, holder = finance.load_statement(os.environ.get("STATEMENT", "sample_statem
 if os.environ.get("CASH") and os.path.exists(os.environ["CASH"]):
     import json
     with open(os.environ["CASH"]) as f:
-        txns = finance.add_cash_spending(txns, json.load(f), for_ai=True)
+        import currency
+        entries = finance.cash_in_currency(json.load(f), os.environ.get("CURRENCY", "INR"), currency.get_rate)
+        txns = finance.add_cash_spending(txns, entries, for_ai=True)
 names = [holder]
 mcp = FastMCP("my-finances")
 
