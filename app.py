@@ -306,13 +306,35 @@ def statements_history():
                     st.rerun()
 
 
+def menu(name, choices):
+    """A small menu inside a dialog: shows the choices one under the other; clicking one opens
+    just that section, with a Back button. Returns the open section, or None on the menu."""
+    ss, key = st.session_state, f"{name}_page"
+    if ss.get(key) is None:
+        for choice in choices:
+            if st.button(choice, key=f"{name}-{choice}", use_container_width=True):
+                ss[key] = choice
+                st.rerun(scope="fragment")
+        return None
+    if st.button("← Back", key=f"{name}-back", type="tertiary"):
+        ss[key] = None
+        st.rerun(scope="fragment")
+    st.markdown(f"##### {ss[key]}")
+    return ss[key]
+
+
 @st.dialog("⚙️ Settings", width="large")
 def settings():
-    # one under the other: statements history first, then money settings
-    st.markdown("##### 📁 Statements history")
-    statements_history()
-    st.divider()
-    st.markdown("##### 💰 Money settings")
+    page = menu("settings", ["📁 Statements history", "💰 Money settings"])
+    if page is None:
+        st.caption("To change your name, address, email or photo, click your name at the top left.")
+    elif page.endswith("Statements history"):
+        statements_history()
+    else:
+        money_settings()
+
+
+def money_settings():
     with st.form("settings_form", border=False):
         cur_list = list(currency.CURRENCIES)
         stmt_cur = st.selectbox("My bank statement is in (used when the statement doesn't say)", cur_list,
@@ -322,7 +344,6 @@ def settings():
         if st.form_submit_button("Save", type="primary", use_container_width=True):
             auth.update_profile(user, monthly_budget=budget, statement_currency=stmt_cur)
             st.rerun()
-    st.caption("To change your name, address, email or photo, click your name at the top left.")
 
 
 @st.dialog("👤 My profile", width="large")
@@ -384,18 +405,16 @@ def my_profile():
 
 HOW_IT_WORKS = """
 digraph {
-  rankdir=TB; bgcolor="transparent";
-  node [shape=box style="rounded,filled" fillcolor="#eef4fd" color="#257de0" fontname="Helvetica" fontsize=11];
-  edge [color="#8c8c8c"];
-  a [label="Create an account / log in"];
-  b [label="Upload your bank statement (PDF or CSV)\nlocked PDF? type its password"];
-  c [label="The app reads it on this server\nfinds bank, currency, transactions\nthrows away account number and address"];
-  d [label="Saved in Statements history\n(a folder for each bank)"];
-  e [label="Pick a period\ndate, weekday, month, year or range"];
-  f [label="Dashboard\nmoney in / out, graphs, table, maps"];
-  g [label="Add cash you spent by hand\n(edit or delete any time)"];
-  h [label="Ask the chat bot\nonly masked totals go to the AI"];
-  a -> b -> c -> d -> e -> f; g -> f; f -> h;
+  rankdir=TB; bgcolor="transparent"; nodesep=0.3; ranksep=0.25;
+  node [shape=box style="rounded,filled" fillcolor="#eef4fd" color="#257de0" fontname="Helvetica" fontsize=12
+        width=3.0 height=0.45 fixedsize=true];
+  edge [color="#8c8c8c" arrowsize=0.7];
+  a [label="1. Log in"];
+  b [label="2. Upload your bank statement"];
+  c [label="3. Pick a date, month or year"];
+  d [label="4. See your money: graphs and table"];
+  e [label="5. Ask the chat bot a question"];
+  a -> b -> c -> d -> e;
 }
 """
 
@@ -431,10 +450,10 @@ Don't use it as your only copy of anything.
 
 @st.dialog("ℹ️ About", width="large")
 def about():
-    page = st.segmented_control("About", ["How to use?", "Policy & rules"], default="How to use?",
-                                label_visibility="collapsed") or "How to use?"
-    if page == "How to use?":
-        st.markdown("**How it works**")
+    page = menu("about", ["❓ How to use?", "📜 Policy & rules"])
+    if page is None:
+        st.caption("A simple app to see where your money goes, from your own bank statement.")
+    elif page.endswith("How to use?"):
         st.graphviz_chart(HOW_IT_WORKS, use_container_width=False)
     else:
         st.markdown(POLICY)
@@ -472,8 +491,10 @@ with left:
 with right:
     _, b0, b1, b2 = st.columns([3, 1.3, 0.7, 0.7], vertical_alignment="center")
     if b0.button("About", icon=":material/info:", use_container_width=True):
+        st.session_state.about_page = None
         about()
     if b1.button("", icon=":material/settings:", help="Settings", key="settings_icon", use_container_width=True):
+        st.session_state.settings_page = None
         settings()
     if b2.button("", icon=":material/logout:", help="Log out", key="logout_icon", use_container_width=True):
         st.session_state.clear()
