@@ -4,6 +4,7 @@
 import asyncio
 import base64
 import datetime
+from zoneinfo import ZoneInfo
 import html
 import os
 import smtplib
@@ -265,26 +266,64 @@ def chat_bot():
 GENDERS = ["Prefer not to say", "Female", "Male"]
 
 
-@st.dialog("⚙️ Settings")
-def settings():
-    with st.form("settings_form", border=False):
-        c1, c2 = st.columns(2)
-        first = c1.text_input("First name", profile["first_name"])
-        last = c2.text_input("Last name", profile["last_name"])
-        gender = st.selectbox("Gender (sets your profile picture)", GENDERS,
-                              index=GENDERS.index(profile["gender"]) if profile["gender"] in GENDERS else 0)
-        city = st.text_input("City", profile["city"])
-        cur_list = list(currency.CURRENCIES)
-        stmt_cur = st.selectbox("My bank statement is in", cur_list, index=cur_list.index(statement_cur))
-        budget = st.number_input(f"Monthly budget ({stmt_cur})", min_value=0, step=1000,
-                                 value=int(float(profile["monthly_budget"] or 0)))
-        if st.form_submit_button("Save", type="primary", use_container_width=True):
-            error = auth.update_profile(user, first_name=first, last_name=last, gender=gender,
-                                        city=city, monthly_budget=budget, statement_currency=stmt_cur)
-            if error:
-                st.error(error)
-            else:
+def when(timestamp):
+    """Upload time in the user's own time zone, like '22 Dec 2026, 6:44 AM'."""
+    try:
+        zone = ZoneInfo(st.context.timezone or "UTC")
+    except Exception:
+        zone = ZoneInfo("UTC")
+    return datetime.datetime.fromtimestamp(timestamp, zone).strftime("%d %b %Y, %I:%M %p").replace(", 0", ", ")
+
+
+def statements_history():
+    history = auth.statement_history(user)
+    if not history:
+        st.info("No statements yet. Each statement you upload is saved here, in a folder for its bank.")
+        return
+    st.caption("A folder is made for each bank the first time you upload one of its statements.")
+    for b, (bank_name, items) in enumerate(history.items()):
+        with st.expander(f"📁 {bank_name}  ({len(items)} statement{'s' if len(items) > 1 else ''})"):
+            if st.button(f"Delete {bank_name} from history", key=f"delbank{b}", icon="🗑️"):
+                auth.delete_bank(user, bank_name)
                 st.rerun()
+            for i, item in enumerate(items):
+                showing = item["path"] == auth.statement_path(user)
+                c1, c2, c3 = st.columns([3, 1, 1.4], vertical_alignment="center")
+                c1.markdown(f"📄 **{html.escape(item['name'])}**" + ("  (showing now)" if showing else "")
+                            + f"<br><small>Uploaded {when(item['uploaded'])}</small>", unsafe_allow_html=True)
+                if c2.button("View", key=f"view{b}-{i}", disabled=showing):
+                    auth.open_statement(user, item["path"])
+                    st.session_state.chat, st.session_state.history = [], []
+                    st.rerun()
+                if c3.button("Delete from history", key=f"del{b}-{i}"):
+                    auth.delete_from_history(user, item["path"])
+                    st.rerun()
+
+
+@st.dialog("⚙️ Settings", width="large")
+def settings():
+    profile_tab, history_tab = st.tabs(["Profile", "Statements history"])
+    with history_tab:
+        statements_history()
+    with profile_tab:
+        with st.form("settings_form", border=False):
+            c1, c2 = st.columns(2)
+            first = c1.text_input("First name", profile["first_name"])
+            last = c2.text_input("Last name", profile["last_name"])
+            gender = st.selectbox("Gender (sets your profile picture)", GENDERS,
+                                  index=GENDERS.index(profile["gender"]) if profile["gender"] in GENDERS else 0)
+            city = st.text_input("City", profile["city"])
+            cur_list = list(currency.CURRENCIES)
+            stmt_cur = st.selectbox("My bank statement is in", cur_list, index=cur_list.index(statement_cur))
+            budget = st.number_input(f"Monthly budget ({stmt_cur})", min_value=0, step=1000,
+                                     value=int(float(profile["monthly_budget"] or 0)))
+            if st.form_submit_button("Save", type="primary", use_container_width=True):
+                error = auth.update_profile(user, first_name=first, last_name=last, gender=gender,
+                                            city=city, monthly_budget=budget, statement_currency=stmt_cur)
+                if error:
+                    st.error(error)
+                else:
+                    st.rerun()
 
 
 # ---------- top bar: avatar + name on the left, settings + logout on the right ----------
@@ -350,7 +389,8 @@ if c2.button("Send", type="primary", use_container_width=True, disabled=uploaded
         # the name is only kept so it can be hidden from the AI. If the statement doesn't label it, use the account's name.
         holder = finance.find_name(header) or f"{profile['first_name']} {profile['last_name']}"
         tidy = reader.to_simple_csv(rows, bank, holder, finance.find_currency(header, bank))
-        auth.save_statement(user, "statement.csv", tidy.encode())  # saved in this user's own folder
+        # saved in this user's own folder, in a folder for this bank (Settings → Statements history)
+        auth.save_statement(user, "statement.csv", tidy.encode(), bank or "Other bank", uploaded.name)
         st.session_state.uploaded_name = uploaded.name
         st.session_state.needs_pdf_password = False
         st.session_state.pop("pdf_password", None)
@@ -363,7 +403,8 @@ if not txns:
         auth.delete_statement(user)
         st.rerun()
     st.stop()
-name = st.session_state.get("uploaded_name", "your statement") if auth.statement_path(user) else "the fake sample statement"
+shown = next((i for items in auth.statement_history(user).values() for i in items if i["path"] == path), None)
+name = shown["name"] if shown else "the fake sample statement"
 st.success(f"Using **{name}**: {len(txns)} transactions, {txns[0]['date']} to {txns[-1]['date']}.")
 st.markdown((f"🏦 This statement belongs to **{bank}**." if bank else "🏦 Couldn't tell which bank this statement is from.")
             + f" Amounts are in **{statement_cur}**.")
@@ -465,10 +506,22 @@ def table_row(t):
 
 if converted:
     table = pd.DataFrame([table_row(t) for t in converted])
-    st.dataframe(table, hide_index=True, use_container_width=True, column_config={
-        "Amount": st.column_config.NumberColumn(f"Amount ({show_cur})", format="%.2f"),
-        "Location": st.column_config.TextColumn("Location", width="medium"),
-        "Map": st.column_config.LinkColumn("Map", display_text="📍 View on map"),
+    # fixed widths (in pixels) so the whole table fits on a laptop screen. On a smaller screen it
+    # scrolls sideways. The Map link comes before Location, so it's always visible.
+    st.caption("↔ On a small screen, scroll sideways in the table (or click ⛶ at its top right for full screen).")
+    st.dataframe(table, hide_index=True, use_container_width=True,
+                 column_order=["Date", "Transaction ID", "Merchant", "Category", "Payment mode", "Amount", "Type",
+                               "Map", "Location"],
+                 column_config={
+        "Date": st.column_config.TextColumn("Date", width=95),
+        "Transaction ID": st.column_config.TextColumn("Transaction ID", width=125),
+        "Merchant": st.column_config.TextColumn("Merchant", width=150),
+        "Category": st.column_config.TextColumn("Category", width=105),
+        "Payment mode": st.column_config.TextColumn("Payment mode", width=105),
+        "Amount": st.column_config.NumberColumn(f"Amount ({show_cur})", format="%.2f", width=110),
+        "Type": st.column_config.TextColumn("Type", width=90),
+        "Map": st.column_config.LinkColumn("Map", display_text="📍 View on map", width=125),
+        "Location": st.column_config.TextColumn("Location", width=300),
     })
 else:
     st.write("No transactions.")

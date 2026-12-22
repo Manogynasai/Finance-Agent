@@ -3,9 +3,11 @@
 # Each user also gets their own folder for their statement, so users can't see each other's data.
 
 import hashlib
+import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import time
 
@@ -101,31 +103,133 @@ def user_folder(email):
     return folder
 
 
-def save_statement(username, filename, data):
-    delete_statement(username)  # keep only one statement per user
+# ---------- statements history ----------
+# Every upload is kept in a folder named after its bank, inside this user's own folder:
+#   user_data/<user>/history/SBI/20261222-064402.csv   (+ a small .json with the file name and upload time)
+# active.txt says which statement the dashboard is showing.
+
+def _history_dir(username):
+    return os.path.join(user_folder(username), "history")
+
+
+def _safe(name):
+    return re.sub(r"[^A-Za-z0-9 ._-]", "", name).strip() or "Other bank"
+
+
+def _move_old_statement(username):
+    """Accounts from before the history existed had one statement.csv/.pdf. Put it in the history."""
+    for ext in (".pdf", ".csv"):
+        old = os.path.join(user_folder(username), "statement" + ext)
+        if os.path.exists(old):
+            with open(old, "rb") as f:
+                data = f.read()
+            os.remove(old)
+            save_statement(username, "statement" + ext, data, "My bank", "my earlier statement" + ext)
+
+
+def save_statement(username, filename, data, bank="", original_name=""):
+    """Saves a statement in its bank's folder (made the first time) and makes it the one shown."""
     ext = os.path.splitext(filename)[1].lower()
     if ext not in (".pdf", ".csv"):
         raise ValueError("only PDF or CSV")
-    path = os.path.join(user_folder(username), "statement" + ext)
+    folder = os.path.join(_history_dir(username), _safe(bank))
+    os.makedirs(folder, exist_ok=True)
+    now = time.time()
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now))
+    path = os.path.join(folder, stamp + ext)
+    n = 1
+    while os.path.exists(path):  # two uploads in the same second
+        path = os.path.join(folder, f"{stamp}-{n}{ext}")
+        n += 1
     with open(path, "wb") as f:
         f.write(data)
+    with open(os.path.splitext(path)[0] + ".json", "w") as f:
+        json.dump({"name": original_name or filename, "bank": bank or "Other bank", "uploaded": now}, f)
+    _set_active(username, path)
     return path
 
 
+def _set_active(username, path):
+    with open(os.path.join(user_folder(username), "active.txt"), "w") as f:
+        f.write(os.path.relpath(path, user_folder(username)) if path else "")
+
+
+def statement_history(username):
+    """{bank: [ {path, name, uploaded}, newest first ]} for this user."""
+    _move_old_statement(username)
+    history = {}
+    root = _history_dir(username)
+    if not os.path.isdir(root):
+        return history
+    for bank_folder in sorted(os.listdir(root)):
+        items = []
+        for file in os.listdir(os.path.join(root, bank_folder)):
+            if file.endswith((".csv", ".pdf")):
+                path = os.path.join(root, bank_folder, file)
+                try:
+                    with open(os.path.splitext(path)[0] + ".json") as f:
+                        info = json.load(f)
+                except (OSError, ValueError):
+                    info = {"name": file, "bank": bank_folder, "uploaded": os.path.getmtime(path)}
+                items.append(dict(info, path=path))
+        if items:
+            history[items[0]["bank"]] = sorted(items, key=lambda i: -i["uploaded"])
+    return history
+
+
+def _inside_history(username, path):
+    root = os.path.realpath(_history_dir(username))
+    return os.path.realpath(path).startswith(root + os.sep)
+
+
+def open_statement(username, path):
+    """Show this statement from the history on the dashboard."""
+    if _inside_history(username, path) and os.path.exists(path):
+        _set_active(username, path)
+
+
+def delete_from_history(username, path):
+    if not _inside_history(username, path):
+        return
+    for file in (path, os.path.splitext(path)[0] + ".json"):
+        if os.path.exists(file):
+            os.remove(file)
+    folder = os.path.dirname(path)
+    if not [f for f in os.listdir(folder) if f.endswith((".csv", ".pdf"))]:
+        shutil.rmtree(folder)  # last statement of this bank: remove the bank's folder too
+    _pick_active_again(username)
+
+
+def delete_bank(username, bank):
+    for item in statement_history(username).get(bank, []):
+        delete_from_history(username, item["path"])
+
+
+def _pick_active_again(username):
+    """If the statement being shown was deleted, show the newest one left (or none)."""
+    if statement_path(username):
+        return
+    newest = [i for items in statement_history(username).values() for i in items]
+    _set_active(username, max(newest, key=lambda i: i["uploaded"])["path"] if newest else "")
+
+
 def statement_path(username):
-    """This user's statement, or None if they haven't uploaded one."""
-    for ext in (".pdf", ".csv"):
-        path = os.path.join(user_folder(username), "statement" + ext)
-        if os.path.exists(path):
-            return path
-    return None
+    """The statement this user is looking at, or None if they haven't uploaded one."""
+    _move_old_statement(username)
+    try:
+        with open(os.path.join(user_folder(username), "active.txt")) as f:
+            rel = f.read().strip()
+    except OSError:
+        return None
+    path = os.path.join(user_folder(username), rel)
+    return path if rel and os.path.exists(path) and _inside_history(username, path) else None
 
 
 def delete_statement(username):
-    for ext in (".pdf", ".csv"):
-        path = os.path.join(user_folder(username), "statement" + ext)
-        if os.path.exists(path):
-            os.remove(path)
+    """Delete the statement being shown (the 'Delete my statement' button)."""
+    path = statement_path(username)
+    if path:
+        delete_from_history(username, path)
 
 
 # ---------- forgot password ----------

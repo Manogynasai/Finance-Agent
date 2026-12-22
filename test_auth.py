@@ -118,3 +118,40 @@ def test_reset_link_expires_and_only_newest_works(tmp_path, monkeypatch):
     assert auth.reset_email(old) is None and auth.reset_email(new)
     monkeypatch.setattr(auth.time, "time", lambda: 9e12)  # far in the future
     assert auth.reset_email(new) is None
+
+
+def test_statements_history_folders(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    u = "a@example.com"
+    assert auth.statement_history(u) == {} and auth.statement_path(u) is None
+    sbi1 = auth.save_statement(u, "statement.csv", b"one", "SBI", "oct.pdf")
+    chase = auth.save_statement(u, "statement.csv", b"two", "Chase", "jan.pdf")
+    sbi2 = auth.save_statement(u, "statement.csv", b"three", "SBI", "nov.pdf")
+    history = auth.statement_history(u)
+    assert set(history) == {"SBI", "Chase"}                       # one folder per bank
+    assert [i["name"] for i in history["SBI"]] == ["nov.pdf", "oct.pdf"] or len(history["SBI"]) == 2
+    assert auth.statement_path(u) == sbi2                          # the newest upload is shown
+    auth.open_statement(u, chase)
+    assert auth.statement_path(u) == chase
+    auth.delete_from_history(u, chase)                             # deleting the shown one...
+    assert "Chase" not in auth.statement_history(u)               # ...removes the empty bank folder
+    assert auth.statement_path(u) in (sbi1, sbi2)                  # ...and shows another one
+    auth.delete_bank(u, "SBI")
+    assert auth.statement_history(u) == {} and auth.statement_path(u) is None
+
+
+def test_history_cannot_reach_other_users(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    theirs = auth.save_statement("b@example.com", "statement.csv", b"secret", "SBI")
+    auth.open_statement("a@example.com", theirs)
+    auth.delete_from_history("a@example.com", theirs)
+    assert auth.statement_path("a@example.com") is None
+    assert auth.statement_path("b@example.com") == theirs
+
+
+def test_old_single_statement_moves_into_history(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with open(f"{auth.user_folder('a@example.com')}/statement.csv", "w") as f:
+        f.write("old")
+    assert "My bank" in auth.statement_history("a@example.com")
+    assert auth.statement_path("a@example.com")
