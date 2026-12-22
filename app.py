@@ -7,6 +7,7 @@ import datetime
 from zoneinfo import ZoneInfo
 import html
 import os
+import re
 import smtplib
 
 import pandas as pd
@@ -302,37 +303,93 @@ def statements_history():
 
 @st.dialog("⚙️ Settings", width="large")
 def settings():
-    profile_tab, history_tab = st.tabs(["Profile", "Statements history"])
+    money_tab, history_tab = st.tabs(["Money settings", "Statements history"])
     with history_tab:
         statements_history()
-    with profile_tab:
+    with money_tab:
         with st.form("settings_form", border=False):
-            c1, c2 = st.columns(2)
-            first = c1.text_input("First name", profile["first_name"])
-            last = c2.text_input("Last name", profile["last_name"])
-            gender = st.selectbox("Gender (sets your profile picture)", GENDERS,
-                                  index=GENDERS.index(profile["gender"]) if profile["gender"] in GENDERS else 0)
-            city = st.text_input("City", profile["city"])
             cur_list = list(currency.CURRENCIES)
-            stmt_cur = st.selectbox("My bank statement is in", cur_list, index=cur_list.index(statement_cur))
-            budget = st.number_input(f"Monthly budget ({stmt_cur})", min_value=0, step=1000,
+            stmt_cur = st.selectbox("My bank statement is in (used when the statement doesn't say)", cur_list,
+                                    index=cur_list.index(statement_cur))
+            budget = st.number_input(f"Monthly budget ({stmt_cur})", min_value=0, step=100,
                                      value=int(float(profile["monthly_budget"] or 0)))
             if st.form_submit_button("Save", type="primary", use_container_width=True):
-                error = auth.update_profile(user, first_name=first, last_name=last, gender=gender,
-                                            city=city, monthly_budget=budget, statement_currency=stmt_cur)
-                if error:
+                auth.update_profile(user, monthly_budget=budget, statement_currency=stmt_cur)
+                st.rerun()
+        st.caption("To change your name, address, email or photo, click your name at the top left.")
+
+
+@st.dialog("👤 My profile", width="large")
+def my_profile():
+    """Opened by clicking your name at the top left. These details stay on this server and are
+    never sent to the AI."""
+    c1, c2 = st.columns([1, 3], vertical_alignment="center")
+    c1.markdown(f"<img src='{avatar_src}' style='width:110px;height:110px;border-radius:50%;border:2px solid #ddd'>",
+                unsafe_allow_html=True)
+    with c2:
+        photo = st.file_uploader("Edit profile photo", type=["jpg", "jpeg", "png", "webp"])
+        p1, p2 = st.columns(2)
+        if p1.button("Save photo", disabled=photo is None, use_container_width=True):
+            if error := auth.save_photo(user, photo.getvalue()):
+                st.error(error)
+            else:
+                st.rerun()
+        if p2.button("Remove profile photo", disabled=not auth.photo_path(user), use_container_width=True):
+            auth.remove_photo(user)
+            st.rerun()
+
+    with st.form("profile_form", border=False):
+        st.markdown("**Name**")
+        n1, n2, n3 = st.columns(3)
+        first = n1.text_input("First name", profile["first_name"])
+        middle = n2.text_input("Middle name (optional)", profile["middle_name"])
+        last = n3.text_input("Last name", profile["last_name"])
+        gender = st.selectbox("Gender (picks the cartoon picture when you have no photo)", GENDERS,
+                              index=GENDERS.index(profile["gender"]) if profile["gender"] in GENDERS else 0)
+        st.markdown("**Address**")
+        street = st.text_input("Street address", profile["street"])
+        a1, a2 = st.columns(2)
+        building = a1.text_input("Building / Apt", profile["building"])
+        city = a2.text_input("City (also used to find shops on the map)", profile["city"])
+        a3, a4, a5 = st.columns(3)
+        state = a3.text_input("State", profile["state"])
+        zipcode = a4.text_input("ZIP code", profile["zipcode"])
+        country = a5.text_input("Country", profile["country"])
+        st.markdown("**Email** (you log in with it)")
+        e1, e2 = st.columns(2)
+        email = e1.text_input("Email", user)
+        password = e2.text_input("Current password (only needed to change your email)", type="password")
+        if st.form_submit_button("Save profile", type="primary", use_container_width=True):
+            if zipcode.strip() and not re.fullmatch(r"[A-Za-z0-9 -]{3,10}", zipcode.strip()):
+                st.error("That ZIP code doesn't look right.")
+                st.stop()
+            if error := auth.update_profile(user, first_name=first, middle_name=middle, last_name=last,
+                                            gender=gender, street=street, building=building, city=city,
+                                            state=state, zipcode=zipcode, country=country):
+                st.error(error)
+                st.stop()
+            if email.strip().lower() != user:
+                if error := auth.change_email(user, email, password):
                     st.error(error)
-                else:
-                    st.rerun()
+                    st.stop()
+                st.session_state.user = email.strip().lower()
+            st.rerun()
 
 
 # ---------- top bar: avatar + name on the left, settings + logout on the right ----------
-avatar = base64.b64encode(avatars.for_gender(profile["gender"]).encode()).decode()
+# your photo if you added one, otherwise the cartoon for your gender
+if auth.photo_path(user):
+    with open(auth.photo_path(user), "rb") as f:
+        avatar_src = "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
+else:
+    avatar_src = "data:image/svg+xml;base64," + base64.b64encode(avatars.for_gender(profile["gender"]).encode()).decode()
 robot = base64.b64encode(avatars.ROBOT.encode()).decode()
 st.markdown(f"""<style>
 .topbar {{display:flex; align-items:center; gap:12px}}
 .topbar img {{width:56px; height:56px; border-radius:50%; border:2px solid #ddd}}
 .topbar b {{font-size:1.3rem}}
+.st-key-profile_button button p {{font-size:1.3rem; font-weight:700}}
+.st-key-profile_button button:hover p {{text-decoration:underline}}
 .st-key-robot {{position:fixed; bottom:24px; right:24px; z-index:1000; width:auto !important}}
 .st-key-robot button {{width:72px; height:72px; border-radius:50%; font-size:0; border:2px solid #4c8bf5;
   background:#fff url("data:image/svg+xml;base64,{robot}") center/75% no-repeat; box-shadow:0 4px 14px #0004}}
@@ -342,9 +399,12 @@ st.markdown(f"""<style>
 </style>""", unsafe_allow_html=True)
 
 left, right = st.columns([3, 2], vertical_alignment="center")
-left.markdown(f"<div class='topbar'><img src='data:image/svg+xml;base64,{avatar}' alt='profile picture'>"
-              f"<b>{html.escape(profile['first_name'] + ' ' + profile['last_name'])}</b></div>",
-              unsafe_allow_html=True)
+with left:
+    pic, name_col = st.columns([1, 10], vertical_alignment="center")
+    pic.markdown(f"<div class='topbar'><img src='{avatar_src}' alt='profile picture'></div>", unsafe_allow_html=True)
+    full_name = " ".join(x for x in (profile["first_name"], profile["middle_name"], profile["last_name"]) if x)
+    if name_col.button(full_name, key="profile_button", type="tertiary", help="Click to edit your profile"):
+        my_profile()
 with right:
     b1, b2 = st.columns(2)
     if b1.button("⚙️ Settings", use_container_width=True):
@@ -490,28 +550,34 @@ if budget and mode == "Month":
     if spent > budget:
         st.warning("You went over your monthly budget.")
 
-# ---------- graphs ----------
-if not any(t["type"] == "debit" for t in converted):
-    st.info(f"No spending found for {label}.")
+# ---------- graphs (only for the period you picked, and only if there is something to show) ----------
+spending = [t for t in converted if t["type"] == "debit"]
+days_with_data = {t["date"] for t in converted}
+if not converted:
+    st.info(f"No money in or out on {label}, so there is nothing to plot. Try another date or period.")
 else:
-    left, right = st.columns(2)
-    with left:
-        st.markdown(f"**Where your money went** ({label})")
-        st.plotly_chart(charts.category_donut(converted, sym), use_container_width=True)
-    with right:
-        st.markdown(f"**Top places you spent** ({label})")
-        st.plotly_chart(charts.top_merchants(converted, sym=sym), use_container_width=True)
-
-left, right = st.columns(2)
-with left:
-    st.markdown("**Money in vs money out, by month**")
-    st.plotly_chart(charts.income_vs_spending(all_converted, sym), use_container_width=True)
-with right:
-    st.markdown("**Spending through the month**")
-    st.plotly_chart(charts.spending_pace(all_converted, sym), use_container_width=True)
-
-st.markdown("**Which days you spend the most**")
-st.plotly_chart(charts.by_weekday(all_converted, sym), use_container_width=True)
+    if spending:
+        left, right = st.columns(2)
+        with left:
+            st.markdown(f"**Where your money went** ({label})")
+            st.plotly_chart(charts.category_donut(converted, sym), use_container_width=True)
+        with right:
+            st.markdown(f"**Top places you spent** ({label})")
+            st.plotly_chart(charts.top_merchants(converted, sym=sym), use_container_width=True)
+    else:
+        st.info(f"No spending on {label}, only money coming in.")
+    if len(days_with_data) > 1:  # these graphs need more than one day to say anything
+        left, right = st.columns(2)
+        with left:
+            st.markdown(f"**Money in vs money out, by month** ({label})")
+            st.plotly_chart(charts.income_vs_spending(converted, sym), use_container_width=True)
+        if spending:
+            with right:
+                st.markdown(f"**Spending through the month** ({label})")
+                st.plotly_chart(charts.spending_pace(converted, sym), use_container_width=True)
+            if mode not in ("Date", "Weekday", "Day"):
+                st.markdown(f"**Which days you spend the most** ({label})")
+                st.plotly_chart(charts.by_weekday(converted, sym), use_container_width=True)
 
 # ---------- transactions table (at the bottom) ----------
 st.markdown(f"#### Transactions ({label})")

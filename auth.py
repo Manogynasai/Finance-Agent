@@ -21,7 +21,8 @@ def _db():
                 "(email TEXT PRIMARY KEY, first_name TEXT, last_name TEXT, salt TEXT, hash TEXT)")
     # extra profile details, added later from Settings
     columns = [row[1] for row in con.execute("PRAGMA table_info(accounts)")]
-    for col in ("gender", "city", "monthly_budget", "statement_currency"):
+    for col in ("gender", "city", "monthly_budget", "statement_currency", "middle_name", "street", "building",
+                "state", "zipcode", "country"):
         if col not in columns:
             con.execute(f"ALTER TABLE accounts ADD COLUMN {col} TEXT DEFAULT ''")
     return con
@@ -73,7 +74,8 @@ def login(email, password):
     return None
 
 
-PROFILE_FIELDS = ("first_name", "last_name", "gender", "city", "monthly_budget", "statement_currency")
+PROFILE_FIELDS = ("first_name", "middle_name", "last_name", "gender", "street", "building", "city", "state",
+                  "zipcode", "country", "monthly_budget", "statement_currency")
 
 
 def get_profile(email):
@@ -92,6 +94,49 @@ def update_profile(email, **details):
         for field, value in details.items():
             con.execute(f"UPDATE accounts SET {field} = ? WHERE email = ?", (value, email.strip().lower()))
     return None
+
+
+def change_email(old_email, new_email, password):
+    """Change the email you log in with. Your statements and photo move with you.
+    Needs your current password, so nobody else can take over the account."""
+    old, new = old_email.strip().lower(), new_email.strip().lower()
+    if old == new:
+        return None
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", new):
+        return "Please enter a valid email"
+    if not login(old, password):
+        return "Your current password is wrong, so the email wasn't changed"
+    with _db() as con:
+        if con.execute("SELECT 1 FROM accounts WHERE email = ?", (new,)).fetchone():
+            return "Another account already uses this email"
+        con.execute("UPDATE accounts SET email = ? WHERE email = ?", (new, old))
+    old_folder, new_folder = user_folder(old), user_folder(new)
+    shutil.rmtree(new_folder)  # nobody owns it (just made by user_folder(), or left by a deleted account)
+    os.rename(old_folder, new_folder)
+    return None
+
+
+def save_photo(email, data):
+    """Saves a profile photo (made small and square). Returns an error message or None."""
+    from PIL import Image, ImageOps
+    import io
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    except Exception:
+        return "That file isn't a picture we can read. Try a JPG or PNG."
+    img = ImageOps.fit(img, (256, 256))
+    img.save(os.path.join(user_folder(email), "photo.jpg"), quality=85)
+    return None
+
+
+def photo_path(email):
+    path = os.path.join(user_folder(email), "photo.jpg")
+    return path if os.path.exists(path) else None
+
+
+def remove_photo(email):
+    if photo_path(email):
+        os.remove(photo_path(email))
 
 
 def user_folder(email):

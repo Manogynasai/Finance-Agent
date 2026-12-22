@@ -155,3 +155,35 @@ def test_old_single_statement_moves_into_history(tmp_path, monkeypatch):
         f.write("old")
     assert "My bank" in auth.statement_history("a@example.com")
     assert auth.statement_path("a@example.com")
+
+
+def test_change_email_keeps_statements(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(auth, "DB", str(tmp_path / "u.db"))
+    auth.create_account("Asha", "Verma", "a@example.com", "first#123")
+    auth.create_account("Ben", "Lee", "b@example.com", "second#123")
+    auth.save_statement("a@example.com", "statement.csv", b"x", "SBI")
+    assert "wrong" in auth.change_email("a@example.com", "new@example.com", "bad#123")
+    assert "already" in auth.change_email("a@example.com", "b@example.com", "first#123")
+    assert auth.change_email("a@example.com", "New@Example.com", "first#123") is None
+    assert auth.login("new@example.com", "first#123") == "Asha"
+    assert auth.login("a@example.com", "first#123") is None
+    assert "SBI" in auth.statement_history("new@example.com")  # statements came along
+
+
+def test_profile_fields_and_photo(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(auth, "DB", str(tmp_path / "u.db"))
+    auth.create_account("Asha", "Verma", "a@example.com", "first#123")
+    auth.update_profile("a@example.com", middle_name="K", street="1 Main St", building="Apt 2", state="TX", zipcode="76201")
+    p = auth.get_profile("a@example.com")
+    assert (p["middle_name"], p["state"], p["zipcode"]) == ("K", "TX", "76201")
+    assert auth.save_photo("a@example.com", b"not a picture")
+    buf = io.BytesIO()
+    Image.new("RGB", (800, 600), "red").save(buf, "PNG")
+    assert auth.save_photo("a@example.com", buf.getvalue()) is None
+    assert Image.open(auth.photo_path("a@example.com")).size == (256, 256)
+    auth.remove_photo("a@example.com")
+    assert auth.photo_path("a@example.com") is None
