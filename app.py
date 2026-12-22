@@ -6,6 +6,7 @@ import base64
 import datetime
 import html
 import os
+import smtplib
 
 import pandas as pd
 import streamlit as st
@@ -44,6 +45,7 @@ def create_account_clicked():
     if not ss.su_error:
         ss.su_done = True
         ss.su_pw, ss.su_pw2 = "", ""
+        ss.auth_tab, ss.login_email = "Login", ss.su_email.strip().lower()  # go to Login, email filled in
 
 
 def page_title(title, subtitle):
@@ -61,30 +63,42 @@ def forgot_password_page():
     page_title("Forgot your password?", "Enter your account's email and we'll send you a reset link")
     _, middle, _ = st.columns([1, 1.4, 1])
     with middle, st.container(border=True):
-        if st.session_state.get("link_sent"):
-            st.success("Email sent! Check your inbox for the reset link. It works once, for 30 minutes.")
-            if st.session_state.get("demo_link"):
-                st.warning("Demo mode: email sending isn't set up yet, so here is the link the email would contain:")
-                st.link_button("Open reset link", st.session_state.demo_link)
+        if st.session_state.get("demo_link"):
+            # be honest: no email was sent in demo mode
+            st.warning("Email sending isn't set up on this app yet, so no email was sent. "
+                       "Here is the link the email would contain:")
+            st.link_button("Open reset link", st.session_state.demo_link)
+        elif st.session_state.get("link_sent"):
+            st.success(f"Email sent! If {st.session_state.link_sent} has an account here, a reset link is on its way. "
+                       "It works once, for 30 minutes. Check your spam folder too.")
+            st.caption("No email after a few minutes? The account may not exist any more (the free hosting can "
+                       "reset saved accounts when the app restarts). Create the account again and retry.")
         else:
             with st.form("forgot"):
                 email = st.text_input("Email address", placeholder="you@example.com")
                 st.caption("Use the email you signed up with.")
                 if st.form_submit_button("Send reset link", type="primary", use_container_width=True) and email.strip():
-                    token = auth.start_reset(email)
                     st.session_state.demo_link = None
+                    # check the email settings first, so a setup problem never shows "Email sent!"
+                    if mailer.email_set_up() and (problem := mailer.settings_problem()):
+                        st.error(f"Email isn't set up correctly: {problem} Fix it in Manage app → Settings → Secrets.")
+                        st.stop()
+                    token = auth.start_reset(email)
                     if token:
                         link = mailer.reset_link(token)
                         if mailer.email_ready():
                             try:
                                 mailer.send_reset_link(email.strip().lower(), auth.get_profile(email)["first_name"], link)
-                            except Exception:
-                                st.error("Couldn't send the email right now. Please try again later.")
+                            except smtplib.SMTPAuthenticationError:
+                                st.error("Gmail refused the login. Check SMTP_USER and SMTP_PASSWORD (it must be a "
+                                         "16-letter app password, not your normal Gmail password).")
+                                st.stop()
+                            except Exception as e:
+                                st.error(f"Couldn't send the email ({type(e).__name__}). Please try again later.")
                                 st.stop()
                         else:
                             st.session_state.demo_link = link
-                    # same message whether or not the account exists, so nobody can check who has an account
-                    st.session_state.link_sent = True
+                    st.session_state.link_sent = email.strip().lower()
                     st.rerun()
         if st.button("Back to login", on_click=back_to_login):
             st.rerun()
@@ -127,16 +141,21 @@ if "user" not in st.session_state:
     page_title("Welcome to Our Finance Agent", "We are here to help you calculate your daily expenses")
     if st.session_state.get("mismatch"):
         # red border on both password boxes
-        st.markdown("<style>.st-key-su_pw [data-baseweb='input'], .st-key-su_pw2 [data-baseweb='input']"
-                    "{border: 2px solid #e5484d !important}</style>", unsafe_allow_html=True)
+        st.markdown("<style>.st-key-su_pw div[data-baseweb='input'], .st-key-su_pw2 div[data-baseweb='input']"
+                    "{border-color: #e5484d !important; box-shadow: 0 0 0 2px #e5484d !important}</style>",
+                    unsafe_allow_html=True)
 
     _, middle, _ = st.columns([1, 1.4, 1])  # keep the box in the middle, not the whole page
     with middle:
         with st.container(border=True):
-            login_tab, signup_tab = st.tabs(["Login", "Create Account"])
-            with login_tab:
+            # a switch instead of st.tabs, so the page stays on Create Account after a mistake
+            tab = st.segmented_control("Account", ["Login", "Create Account"], key="auth_tab",
+                                       default="Login", label_visibility="collapsed") or "Login"
+            if tab == "Login":
+                if st.session_state.get("su_done"):
+                    st.success("Account created! Log in with your email and password.")
                 with st.form("login"):
-                    email = st.text_input("Username", placeholder="Your email")
+                    email = st.text_input("Username", placeholder="Your email", key="login_email")
                     password = st.text_input("Password", type="password")
                     if st.form_submit_button("Login", type="primary", use_container_width=True):
                         first_name = auth.login(email, password)
@@ -149,9 +168,9 @@ if "user" not in st.session_state:
                 if st.session_state.get("reset_done"):
                     st.success("Password saved. Log in with your new password.")
                 if st.button("Forgot password?", type="tertiary"):
-                    st.session_state.page, st.session_state.link_sent = "forgot", False
+                    st.session_state.page, st.session_state.link_sent, st.session_state.demo_link = "forgot", False, None
                     st.rerun()
-            with signup_tab:
+            else:
                 with st.form("signup"):
                     c1, c2 = st.columns(2)
                     c1.text_input("First name", key="su_first")
@@ -164,8 +183,6 @@ if "user" not in st.session_state:
                                           on_click=create_account_clicked)
                 if st.session_state.get("su_error"):
                     st.error(st.session_state.su_error)
-                elif st.session_state.get("su_done"):
-                    st.success("Account created! Go to the Login tab and use your email as the username.")
     st.stop()
 
 user = st.session_state.user

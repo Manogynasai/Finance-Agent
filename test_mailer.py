@@ -21,3 +21,21 @@ def test_reset_email_contains_the_link(monkeypatch):
     assert link == "https://my-app.streamlit.app/?reset=abc123"
     mailer.send_reset_link("asha@example.com", "Asha", link)
     assert sent[0]["To"] == "asha@example.com" and link in sent[0].get_content()
+
+
+def test_placeholder_settings_are_caught(monkeypatch):
+    monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("APP_URL", "https://my-app.streamlit.app")
+    monkeypatch.setenv("SMTP_USER", "your gmail")
+    monkeypatch.setenv("SMTP_PASSWORD", "your 16-letter app password")
+    assert "Gmail address" in mailer.settings_problem() and not mailer.email_ready()
+    monkeypatch.setenv("SMTP_USER", "me@gmail.com")
+    assert "app password" in mailer.settings_problem()
+    monkeypatch.setenv("SMTP_PASSWORD", "abcd efgh ijkl mnop")
+    assert mailer.settings_problem() is None and mailer.email_ready()
+
+
+def test_no_settings_means_demo_mode(monkeypatch):
+    for name in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "APP_URL"):
+        monkeypatch.delenv(name, raising=False)
+    assert not mailer.email_set_up() and not mailer.email_ready()
