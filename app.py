@@ -308,20 +308,21 @@ def statements_history():
 
 @st.dialog("⚙️ Settings", width="large")
 def settings():
-    money_tab, history_tab = st.tabs(["Money settings", "Statements history"])
-    with history_tab:
-        statements_history()
-    with money_tab:
-        with st.form("settings_form", border=False):
-            cur_list = list(currency.CURRENCIES)
-            stmt_cur = st.selectbox("My bank statement is in (used when the statement doesn't say)", cur_list,
-                                    index=cur_list.index(statement_cur))
-            budget = st.number_input(f"Monthly budget ({stmt_cur})", min_value=0, step=100,
-                                     value=int(float(profile["monthly_budget"] or 0)))
-            if st.form_submit_button("Save", type="primary", use_container_width=True):
-                auth.update_profile(user, monthly_budget=budget, statement_currency=stmt_cur)
-                st.rerun()
-        st.caption("To change your name, address, email or photo, click your name at the top left.")
+    # one under the other: statements history first, then money settings
+    st.markdown("##### 📁 Statements history")
+    statements_history()
+    st.divider()
+    st.markdown("##### 💰 Money settings")
+    with st.form("settings_form", border=False):
+        cur_list = list(currency.CURRENCIES)
+        stmt_cur = st.selectbox("My bank statement is in (used when the statement doesn't say)", cur_list,
+                                index=cur_list.index(statement_cur))
+        budget = st.number_input(f"Monthly budget ({stmt_cur})", min_value=0, step=100,
+                                 value=int(float(profile["monthly_budget"] or 0)))
+        if st.form_submit_button("Save", type="primary", use_container_width=True):
+            auth.update_profile(user, monthly_budget=budget, statement_currency=stmt_cur)
+            st.rerun()
+    st.caption("To change your name, address, email or photo, click your name at the top left.")
 
 
 @st.dialog("👤 My profile", width="large")
@@ -381,6 +382,64 @@ def my_profile():
             st.rerun()
 
 
+HOW_IT_WORKS = """
+digraph {
+  rankdir=TB; bgcolor="transparent";
+  node [shape=box style="rounded,filled" fillcolor="#eef4fd" color="#257de0" fontname="Helvetica" fontsize=11];
+  edge [color="#8c8c8c"];
+  a [label="Create an account / log in"];
+  b [label="Upload your bank statement (PDF or CSV)\nlocked PDF? type its password"];
+  c [label="The app reads it on this server\nfinds bank, currency, transactions\nthrows away account number and address"];
+  d [label="Saved in Statements history\n(a folder for each bank)"];
+  e [label="Pick a period\ndate, weekday, month, year or range"];
+  f [label="Dashboard\nmoney in / out, graphs, table, maps"];
+  g [label="Add cash you spent by hand\n(edit or delete any time)"];
+  h [label="Ask the chat bot\nonly masked totals go to the AI"];
+  a -> b -> c -> d -> e -> f; g -> f; f -> h;
+}
+"""
+
+POLICY = """
+**What this app keeps** (on the app's server, in a folder only your account can open)
+- Your account: name, email and password. The password is stored only as a scrambled hash, never as text.
+- Your profile details and photo, if you add them.
+- A tidy copy of each statement you upload: the bank's name, your name and the transactions.
+  Your account number, address and the rest of the statement's top part are thrown away.
+- Cash expenses you add by hand.
+
+**Storage is temporary.** This app runs on free hosting, which can wipe saved data when the app restarts.
+Don't use it as your only copy of anything.
+
+**What the AI chat bot gets**
+- Your question, with names, account and card numbers, emails and phone numbers hidden first.
+- Small summaries it asks for, like totals per category, shop names, and dates and amounts in one category.
+- Never your full statement, account number, address, profile, or what you typed for cash expenses.
+- The AI runs at an outside AI service (set by the app owner), which handles it under its own terms.
+
+**Rules**
+- Upload only your own statements.
+- The chat bot won't share account or personal details, data of other users, or help with hacking.
+- Password reset links work once, for 30 minutes.
+- Numbers here are estimates from your statement. Your bank's statement is the official record.
+  This app is not financial advice.
+
+**Your choices**
+- Delete any statement, cash expense or your photo at any time (Settings, the cash list, or your profile).
+- Deleting your whole account isn't available in the app yet.
+"""
+
+
+@st.dialog("ℹ️ About", width="large")
+def about():
+    page = st.segmented_control("About", ["How to use?", "Policy & rules"], default="How to use?",
+                                label_visibility="collapsed") or "How to use?"
+    if page == "How to use?":
+        st.markdown("**How it works**")
+        st.graphviz_chart(HOW_IT_WORKS, use_container_width=False)
+    else:
+        st.markdown(POLICY)
+
+
 # ---------- top bar: avatar + name on the left, settings + logout on the right ----------
 # your photo if you added one, otherwise the cartoon for your gender
 if auth.photo_path(user):
@@ -411,10 +470,12 @@ with left:
     if name_col.button(full_name, key="profile_button", type="tertiary", help="Click to edit your profile"):
         my_profile()
 with right:
-    b1, b2 = st.columns(2)
-    if b1.button("⚙️ Settings", use_container_width=True):
+    _, b0, b1, b2 = st.columns([3, 1.3, 0.7, 0.7], vertical_alignment="center")
+    if b0.button("About", icon=":material/info:", use_container_width=True):
+        about()
+    if b1.button("", icon=":material/settings:", help="Settings", key="settings_icon", use_container_width=True):
         settings()
-    if b2.button("Logout", use_container_width=True):
+    if b2.button("", icon=":material/logout:", help="Log out", key="logout_icon", use_container_width=True):
         st.session_state.clear()
         st.rerun()
 st.divider()
@@ -480,32 +541,57 @@ if auth.statement_path(user) and st.button("Delete my statement"):
     st.rerun()
 
 # how do you want to check + currency
-@st.dialog("➕ Add cash expense")
-def add_cash_dialog():
-    """For money spent by hand (cash), which the bank statement can't show."""
-    # plain boxes, not a form, so there is no "Press Enter to submit form" hint. * = must be filled in
-    when_spent = st.date_input("📅 Date *", datetime.date.today(), min_value=datetime.date(1950, 1, 1),
-                               max_value=datetime.date.today(), format="DD/MM/YYYY")
+def cash_form(entry=None):
+    """The add / edit form for cash spent by hand. New entries start blank ("Select…").
+    * = must be filled in. Plain boxes, not a form, so there is no "Press Enter" hint."""
+    e = entry or {}
+    cur_list, paid_list = list(currency.CURRENCIES), ["Cash", "Gift card", "Other"]
+    when_spent = st.date_input("📅 Date *", datetime.date.fromisoformat(e["date"]) if e else None,
+                               min_value=datetime.date(1950, 1, 1), max_value=datetime.date.today(),
+                               format="DD/MM/YYYY")
     c1, c2 = st.columns([2, 1])
-    amount = c1.number_input("Amount spent *", min_value=0.0, step=1.0, format="%.2f", value=None,
-                             placeholder="0.00")
-    cur_list = list(currency.CURRENCIES)
-    cash_cur = c2.selectbox("Currency *", cur_list, index=cur_list.index(statement_cur))
+    amount = c1.number_input("Amount spent *", min_value=0.0, step=1.0, format="%.2f",
+                             value=e.get("amount"), placeholder="0.00")
+    cash_cur = c2.selectbox("Currency *", cur_list, placeholder="Select…",
+                            index=cur_list.index(e["currency"]) if e.get("currency") in cur_list else None)
     c3, c4 = st.columns(2)
-    paid_with = c3.selectbox("Paid with", ["Cash", "Gift card", "Other"])
-    category = c4.selectbox("Category", finance.CASH_CATEGORIES)
-    spent_on = st.text_input("Spent on (optional)", placeholder="e.g. vegetables at the market, haircut, bus ticket")
-    location = st.text_input("Location (optional)", placeholder="e.g. Farmers Market, Denton TX")
+    paid_with = c3.selectbox("Paid with", paid_list, placeholder="Select…",
+                             index=paid_list.index(e["paid_with"]) if e.get("paid_with") in paid_list else None)
+    category = c4.selectbox("Category", finance.CASH_CATEGORIES, placeholder="Select…",
+                            index=finance.CASH_CATEGORIES.index(e["category"])
+                            if e.get("category") in finance.CASH_CATEGORIES else None)
+    spent_on = st.text_input("Spent on (optional)", "" if e.get("spent_on") in (None, "Cash spending") else e["spent_on"],
+                             placeholder="e.g. vegetables at the market, haircut, bus ticket")
+    location = st.text_input("Location (optional)", e.get("location", ""), placeholder="e.g. Farmers Market, Denton TX")
     st.caption("If you took this cash out at an ATM, it's taken off that withdrawal, so it isn't counted twice. "
                "A different currency is converted to your statement's currency.")
     if st.button("Save", type="primary", use_container_width=True):
+        if not when_spent:
+            st.error("Please pick the date.")
+            return
         if not amount:
             st.error("Please enter the amount spent.")
-        elif error := auth.add_cash(user, when_spent.isoformat() if when_spent else "", amount, spent_on,
-                                    category, paid_with, location, cash_cur):
+            return
+        if not cash_cur:
+            st.error("Please pick the currency.")
+            return
+        details = (when_spent.isoformat(), amount, spent_on, category, paid_with, location, cash_cur)
+        error = auth.update_cash(user, e["id"], *details) if entry else auth.add_cash(user, *details)
+        if error:
             st.error(error)
         else:
             st.rerun()
+
+
+@st.dialog("➕ Add cash expense")
+def add_cash_dialog():
+    """For money spent by hand (cash), which the bank statement can't show."""
+    cash_form()
+
+
+@st.dialog("✏️ Edit cash expense")
+def edit_cash_dialog(entry):
+    cash_form(entry)
 
 
 h1, h2 = st.columns([3, 1], vertical_alignment="center")
@@ -658,12 +744,14 @@ if not entries:
     st.caption("Nothing yet. Use ➕ Add cash expense (next to 'How do you want to check?') for money you spent in cash.")
 else:
     for e in sorted(entries, key=lambda e: e["date"], reverse=True):
-        c1, c2, c3, c4, c5 = st.columns([1.2, 3, 1.4, 1.2, 1], vertical_alignment="center")
+        c1, c2, c3, c4, c5, c6 = st.columns([1.2, 3, 1.4, 1.2, 0.9, 0.9], vertical_alignment="center")
         c1.write(datetime.date.fromisoformat(e["date"]).strftime("%d %b %Y"))
         c2.write(f"**{e['spent_on']}**" + (f"  ·  📍 {e['location']}" if e.get("location") else ""))
         c3.write(f"{e['category']} · {e.get('paid_with', 'Cash')}")
         c4.write(currency.fmt(e["amount"], e.get("currency") or statement_cur))
-        if c5.button("🗑️ Delete", key=f"delcash-{e['id']}", use_container_width=True):
+        if c5.button("✏️ Edit", key=f"editcash-{e['id']}", use_container_width=True):
+            edit_cash_dialog(e)
+        if c6.button("🗑️ Delete", key=f"delcash-{e['id']}", use_container_width=True):
             auth.delete_cash(user, e["id"])
             st.rerun()
     if len(entries) > 1 and st.button("Delete all cash entries"):

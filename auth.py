@@ -292,34 +292,54 @@ def cash_entries(username):
         return []
 
 
-def add_cash(username, date, amount, spent_on="", category="Other", paid_with="Cash", location="", currency="INR"):
-    """Returns an error message, or None if it was saved. date is 'YYYY-MM-DD'.
-    Date, amount and currency are needed; the rest is optional."""
+def _cash_entry(date, amount, spent_on, category, paid_with, location, currency):
+    """Checks the details and returns (entry, None), or (None, error message)."""
     if not date:
-        return "Please pick the date"
+        return None, "Please pick the date"
     if not currency:
-        return "Please pick the currency"
+        return None, "Please pick the currency"
     try:
         amount = round(float(amount), 2)
     except (TypeError, ValueError):
-        return "Please enter the amount"
+        return None, "Please enter the amount"
     if amount <= 0:
-        return "The amount must be more than 0"
-    entries = cash_entries(username)
-    entries.append({"id": "CASH-" + secrets.token_hex(3).upper(), "date": str(date), "amount": amount,
-                    "currency": currency, "spent_on": (spent_on or "").strip()[:80] or "Cash spending",
-                    "category": category, "paid_with": paid_with,
-                    "location": (location or "").strip()[:120]})
+        return None, "The amount must be more than 0"
+    return {"date": str(date), "amount": amount, "currency": currency,
+            "spent_on": (spent_on or "").strip()[:80] or "Cash spending", "category": category or "Other",
+            "paid_with": paid_with or "Cash", "location": (location or "").strip()[:120]}, None
+
+
+def _save_cash(username, entries):
     with open(cash_path(username), "w") as f:
         json.dump(sorted(entries, key=lambda e: e["date"]), f, indent=1)
+
+
+def add_cash(username, date, amount, spent_on="", category="Other", paid_with="Cash", location="", currency="INR"):
+    """Returns an error message, or None if it was saved. date is 'YYYY-MM-DD'.
+    Date, amount and currency are needed; the rest is optional."""
+    entry, error = _cash_entry(date, amount, spent_on, category, paid_with, location, currency)
+    if error:
+        return error
+    _save_cash(username, cash_entries(username) + [dict(entry, id="CASH-" + secrets.token_hex(3).upper())])
+    return None
+
+
+def update_cash(username, entry_id, date, amount, spent_on="", category="Other", paid_with="Cash", location="",
+                currency="INR"):
+    """Edit one entry (it keeps its ID). Returns an error message, or None if it was saved."""
+    entries = cash_entries(username)
+    if entry_id not in [e["id"] for e in entries]:
+        return "That entry doesn't exist any more"
+    entry, error = _cash_entry(date, amount, spent_on, category, paid_with, location, currency)
+    if error:
+        return error
+    _save_cash(username, [dict(entry, id=entry_id) if e["id"] == entry_id else e for e in entries])
     return None
 
 
 def delete_cash(username, entry_id=None):
     """Delete one entry by its ID, or all of them when entry_id is None."""
-    entries = [e for e in cash_entries(username) if entry_id and e["id"] != entry_id]
-    with open(cash_path(username), "w") as f:
-        json.dump(entries, f, indent=1)
+    _save_cash(username, [e for e in cash_entries(username) if entry_id and e["id"] != entry_id])
 
 
 # ---------- forgot password ----------

@@ -207,3 +207,14 @@ def test_cash_entries_add_and_delete(tmp_path, monkeypatch):
     auth.delete_cash(u)
     assert auth.cash_entries(u) == []
     assert auth.cash_entries("b@example.com") == []  # other users don't see them
+
+
+def test_edit_cash_keeps_id(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert auth.add_cash("ed@example.com", "2024-05-01", 20, "bus", "Travel", "Cash", "", "USD") is None
+    entry = auth.cash_entries("ed@example.com")[0]
+    assert auth.update_cash("ed@example.com", entry["id"], "2024-05-02", 35, "taxi", "Travel", "Cash", "", "EUR") is None
+    [edited] = auth.cash_entries("ed@example.com")
+    assert (edited["id"], edited["amount"], edited["currency"], edited["spent_on"]) == (entry["id"], 35, "EUR", "taxi")
+    assert auth.update_cash("ed@example.com", entry["id"], "2024-05-02", 0, currency="EUR") == "The amount must be more than 0"
+    assert auth.update_cash("ed@example.com", "CASH-NOPE", "2024-05-02", 5, currency="EUR")
