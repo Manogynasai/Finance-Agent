@@ -10,3 +10,4 @@ plotly
 pdfplumber
 python-dotenv
 pytest
+pycountry

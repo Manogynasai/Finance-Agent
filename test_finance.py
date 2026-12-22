@@ -86,25 +86,25 @@ def test_calendar_periods():
 
 
 
-def test_cash_by_hand_is_not_counted_twice():
-    # the sample has a 3,000 ATM withdrawal on 22 Nov 2026
+def test_cash_by_hand_adds_to_money_out():
     nov_out = sum(t["amount"] for t in TXNS if t["month"] == "2026-11" and t["type"] == "debit")
     entries = [{"id": "CASH-1", "date": "2026-11-23", "amount": 1200.0, "spent_on": "Vegetables",
                 "category": "Groceries", "paid_with": "Cash", "location": ""}]
     merged = finance.add_cash_spending(TXNS, entries)
     nov = [t for t in merged if t["month"] == "2026-11" and t["type"] == "debit"]
-    assert abs(sum(t["amount"] for t in nov) - nov_out) < 0.01          # money out unchanged...
+    assert abs(sum(t["amount"] for t in nov) - (nov_out + 1200)) < 0.01   # money out goes up by 1,200
     atm = next(t for t in nov if t["category"] == "Cash")
-    assert atm["amount"] == 1800.0 and atm["spent_by_hand"] == 1200.0    # ...the ATM cash moved to Groceries
+    assert atm["amount"] == 3000.0                                       # the ATM withdrawal isn't touched
     veg = next(t for t in nov if t.get("manual"))
     assert veg["merchant"] == "Vegetables" and finance.where(veg) == ("Not given", None)
-    # more cash than was withdrawn: only the extra is added to money out
-    big = finance.add_cash_spending(TXNS, [dict(entries[0], amount=5000.0)])
-    assert abs(sum(t["amount"] for t in big if t["month"] == "2026-11" and t["type"] == "debit") - (nov_out + 2000)) < 0.01
-    # a month with no withdrawals: all of it is extra
+    assert "Groceries" in finance.spending_by_category(merged, "2026-11")
     dec = finance.add_cash_spending(TXNS, [dict(entries[0], date="2026-12-01")])
     assert sum(t["amount"] for t in dec if t["month"] == "2026-12") == 1200.0
     assert len(TXNS) == len(finance.load_statement("sample_statement.csv")[0])  # original list not changed
+
+
+def test_sample_statement_is_in_rupees():
+    assert finance.currency_of_statement("sample_statement.pdf") == "INR"
 
 
 def test_cash_for_the_ai_has_no_typed_text():

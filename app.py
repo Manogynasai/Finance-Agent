@@ -20,6 +20,7 @@ import currency
 import finance
 import help_bot
 import mailer
+import places
 import reader
 from agent import ask, build_agent, guess_columns, missing_key
 from privacy import refusal
@@ -207,7 +208,7 @@ try:
     statement_cur = finance.currency_of_statement(path) or statement_cur
     if statement_cur not in currency.CURRENCIES:
         statement_cur = "INR"
-    # cash spent by hand, converted to the statement's currency, added without double counting
+    # cash spent by hand, converted to the statement's currency, added on top as money out
     cash = finance.cash_in_currency(auth.cash_entries(user), statement_cur, currency.get_rate)
     txns = finance.add_cash_spending(txns, cash) if txns else txns
 except Exception:
@@ -323,14 +324,12 @@ def menu(name, choices):
     return ss[key]
 
 
-@st.dialog("⚙️ Settings", width="large")
+@st.dialog("⚙️ Settings", width="medium")
 def settings():
     page = menu("settings", ["📁 Statements history", "💰 Money settings"])
-    if page is None:
-        st.caption("To change your name, address, email or photo, click your name at the top left.")
-    elif page.endswith("Statements history"):
+    if page and page.endswith("Statements history"):
         statements_history()
-    else:
+    elif page:
         money_settings()
 
 
@@ -365,7 +364,7 @@ def my_profile():
             auth.remove_photo(user)
             st.rerun()
 
-    with st.form("profile_form", border=False):
+    with st.container():  # plain boxes, so the State list can follow the Country you pick
         st.markdown("**Name**")
         n1, n2, n3 = st.columns(3)
         first = n1.text_input("First name", profile["first_name"])
@@ -379,14 +378,24 @@ def my_profile():
         building = a1.text_input("Building / Apt", profile["building"])
         city = a2.text_input("City (also used to find shops on the map)", profile["city"])
         a3, a4, a5 = st.columns(3)
-        state = a3.text_input("State", profile["state"])
-        zipcode = a4.text_input("ZIP code", profile["zipcode"])
-        country = a5.text_input("Country", profile["country"])
+        country_list = list(places.countries())
+        country = a3.selectbox("Country", country_list, placeholder="Select…",
+                               index=country_list.index(profile["country"]) if profile["country"] in country_list
+                               else None) or ""
+        state_list = places.states(country)
+        if state_list:
+            state = a4.selectbox("State / province", state_list, placeholder="Select…",
+                                 index=state_list.index(profile["state"]) if profile["state"] in state_list
+                                 else None) or ""
+        else:  # a country without states, or none picked yet
+            state = a4.text_input("State / province", profile["state"], disabled=not country,
+                                  placeholder="Pick a country first" if not country else "")
+        zipcode = a5.text_input("ZIP / postal code", profile["zipcode"])
         st.markdown("**Email** (you log in with it)")
         e1, e2 = st.columns(2)
         email = e1.text_input("Email", user)
         password = e2.text_input("Current password (only needed to change your email)", type="password")
-        if st.form_submit_button("Save profile", type="primary", use_container_width=True):
+        if st.button("Save profile", type="primary", use_container_width=True):
             if zipcode.strip() and not re.fullmatch(r"[A-Za-z0-9 -]{3,10}", zipcode.strip()):
                 st.error("That ZIP code doesn't look right.")
                 st.stop()
@@ -418,6 +427,52 @@ digraph {
 }
 """
 
+# what each picture on the dashboard shows, and why it's there (shown under About -> How to use?)
+GRAPH_GUIDE = [
+    ("Money In, Money Out, Saved", None,
+     "Three big numbers at the top: what came into your account, what went out, and the difference. "
+     "We start with them because they answer the first question everyone has: am I spending less than I earn?"),
+    ("Where your money went (ring chart)", "category_donut",
+     "Each slice is a kind of spending, like Rent or Food, sized by how much of your money it took. "
+     "A ring makes it easy to see the biggest slice at a glance, and the total sits in the middle."),
+    ("Top places you spent (bars)", "top_merchants",
+     "The shops and people you paid the most, longest bar first. "
+     "Bars are the easiest way to compare amounts side by side, so you can spot where to cut back."),
+    ("Money in vs money out, by month (paired bars)", "income_vs_spending",
+     "For each month, a bar for money in next to a bar for money out. "
+     "Putting the pair together shows straight away which months you saved and which you overspent."),
+    ("Spending through the month (lines)", "spending_pace",
+     "A running total of your spending from day 1 to the end of the month, one line per month. "
+     "A steep part means a lot of spending in a few days, and comparing lines shows if this month is ahead of last."),
+    ("Which days you spend the most (bars)", "by_weekday",
+     "How much you spent on each day of the week. "
+     "It shows habits, like spending more at weekends, that a list of payments hides."),
+    ("Transactions table", None,
+     "Every payment with its date, ID, shop, category, how you paid and where. "
+     "It's the detail behind the graphs, so you can check any number. In-person payments get a 'View on map' link."),
+]
+
+
+def graph_guide():
+    example, _ = finance.load_statement("sample_statement.csv")  # made-up data, just for the small pictures
+    for title, chart, text in GRAPH_GUIDE:
+        pic, words = st.columns([1, 1.4], vertical_alignment="center")
+        if chart:
+            fig = getattr(charts, chart)(example)
+            fig.update_layout(height=170, showlegend=False, margin=dict(l=0, r=0, t=0, b=0))
+            fig.update_traces(selector=dict(type="pie"), textinfo="none")
+            fig.update_xaxes(visible=False)
+            fig.update_yaxes(visible=False)
+            fig.update_layout(annotations=[])
+            pic.plotly_chart(fig, use_container_width=True, config={"staticPlot": True}, key=f"guide-{chart}")
+        else:
+            pic.markdown("<div style='font-size:42px;text-align:center'>"
+                         + ("💰" if title.startswith("Money In") else "📋") + "</div>", unsafe_allow_html=True)
+        words.markdown(f"**{title}**  \n{text}")
+        if title != GRAPH_GUIDE[-1][0]:
+            st.divider()
+
+
 POLICY = """
 **What this app keeps** (on the app's server, in a folder only your account can open)
 - Your account: name, email and password. The password is stored only as a scrambled hash, never as text.
@@ -448,13 +503,16 @@ Don't use it as your only copy of anything.
 """
 
 
-@st.dialog("ℹ️ About", width="large")
+@st.dialog("ℹ️ About", width="medium")
 def about():
     page = menu("about", ["❓ How to use?", "📜 Policy & rules"])
     if page is None:
         st.caption("A simple app to see where your money goes, from your own bank statement.")
     elif page.endswith("How to use?"):
+        st.markdown("**The steps**")
         st.graphviz_chart(HOW_IT_WORKS, use_container_width=False)
+        st.markdown("**What each picture on your dashboard means**")
+        graph_guide()
     else:
         st.markdown(POLICY)
 
@@ -584,8 +642,8 @@ def cash_form(entry=None):
     spent_on = st.text_input("Spent on (optional)", "" if e.get("spent_on") in (None, "Cash spending") else e["spent_on"],
                              placeholder="e.g. vegetables at the market, haircut, bus ticket")
     location = st.text_input("Location (optional)", e.get("location", ""), placeholder="e.g. Farmers Market, Denton TX")
-    st.caption("If you took this cash out at an ATM, it's taken off that withdrawal, so it isn't counted twice. "
-               "A different currency is converted to your statement's currency.")
+    st.caption("This is added to your Money Out and the graphs. A different currency is converted to your "
+               "statement's currency.")
     if st.button("Save", type="primary", use_container_width=True):
         if not when_spent:
             st.error("Please pick the date.")
