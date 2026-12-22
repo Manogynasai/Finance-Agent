@@ -22,7 +22,7 @@ def _db():
     # extra profile details, added later from Settings
     columns = [row[1] for row in con.execute("PRAGMA table_info(accounts)")]
     for col in ("gender", "city", "monthly_budget", "statement_currency", "middle_name", "street", "building",
-                "state", "zipcode", "country"):
+                "state", "zipcode", "country", "tour_done"):
         if col not in columns:
             con.execute(f"ALTER TABLE accounts ADD COLUMN {col} TEXT DEFAULT ''")
     return con
@@ -75,7 +75,7 @@ def login(email, password):
 
 
 PROFILE_FIELDS = ("first_name", "middle_name", "last_name", "gender", "street", "building", "city", "state",
-                  "zipcode", "country", "monthly_budget", "statement_currency")
+                  "zipcode", "country", "monthly_budget", "statement_currency", "tour_done")
 
 
 def get_profile(email):

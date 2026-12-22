@@ -218,3 +218,11 @@ def test_edit_cash_keeps_id(tmp_path, monkeypatch):
     assert (edited["id"], edited["amount"], edited["currency"], edited["spent_on"]) == (entry["id"], 35, "EUR", "taxi")
     assert auth.update_cash("ed@example.com", entry["id"], "2024-05-02", 0, currency="EUR") == "The amount must be more than 0"
     assert auth.update_cash("ed@example.com", "CASH-NOPE", "2024-05-02", 5, currency="EUR")
+
+
+def test_tour_is_remembered(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert auth.create_account("Tia", "Test", "tia@example.com", "Secret#123") is None
+    assert auth.get_profile("tia@example.com")["tour_done"] == ""
+    assert auth.update_profile("tia@example.com", tour_done="yes") is None
+    assert auth.get_profile("tia@example.com")["tour_done"] == "yes"

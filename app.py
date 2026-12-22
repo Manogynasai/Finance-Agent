@@ -12,6 +12,7 @@ import smtplib
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 import auth
 import avatars
@@ -508,6 +509,9 @@ def about():
     page = menu("about", ["❓ How to use?", "📜 Policy & rules"])
     if page is None:
         st.caption("A simple app to see where your money goes, from your own bank statement.")
+        if st.button("▶️ Take the tour again", type="tertiary"):
+            st.session_state.tour_step = 0
+            st.rerun()  # closes this window and starts the tour
     elif page.endswith("How to use?"):
         st.markdown("**The steps**")
         st.graphviz_chart(HOW_IT_WORKS, use_container_width=False)
@@ -548,7 +552,7 @@ with left:
         my_profile()
 with right:
     _, b0, b1, b2 = st.columns([3, 1.3, 0.7, 0.7], vertical_alignment="center")
-    if b0.button("About", icon=":material/info:", use_container_width=True):
+    if b0.button("About", icon=":material/info:", key="about_button", use_container_width=True):
         st.session_state.about_page = None
         about()
     if b1.button("", icon=":material/settings:", help="Settings", key="settings_icon", use_container_width=True):
@@ -817,7 +821,7 @@ else:
 entries = auth.cash_entries(user)
 st.markdown("#### 🖐️ Cash spent by hand")
 a1, _ = st.columns([1, 3])
-if a1.button("➕ Add cash expense", use_container_width=True, help="Spent cash by hand? Add it here"):
+if a1.button("➕ Add cash expense", key="add_cash", use_container_width=True, help="Spent cash by hand? Add it here"):
     add_cash_dialog()
 if not entries:
     st.caption("Nothing yet. Use ➕ Add cash expense above for money you spent in cash.")
@@ -840,7 +844,7 @@ else:
 # look up one transaction by its ID
 st.markdown("#### Find a transaction by ID")
 c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-wanted = c1.text_input("Transaction ID", placeholder="e.g. " + (txns[2]["id"] if len(txns) > 2 else "TXN1234ABCD"))
+wanted = c1.text_input("Transaction ID", key="find_id", placeholder="e.g. " + (txns[2]["id"] if len(txns) > 2 else "TXN1234ABCD"))
 c2.button("Find", use_container_width=True)
 if wanted.strip():
     found = [t for t in all_converted if t["id"].lower() == wanted.strip().lower()]
@@ -866,3 +870,84 @@ with st.container(key="robot"):
         st.session_state.bot_open = True
 if st.session_state.get("bot_open"):
     chat_bot()
+
+# ---------- first-visit tour ----------
+# (what to highlight on the page, title, words). The highlight is found with a CSS selector.
+TOUR = [
+    ("[data-testid=stAlert]", "👋 Welcome!",
+     "Everything you see right now comes from a **fake bank statement** that we loaded for you, so you can "
+     "look around safely. Now let me show you how the app works, step by step."),
+    ("[data-testid=stFileUploader]", "1. Upload your statement",
+     "Click **Upload**, pick your bank statement (PDF or CSV) and press **Send**. It works with any bank in any "
+     "country. Your account number and address are thrown away."),
+    (".st-key-period_mode", "2. Pick a period",
+     "Choose how to look at your money: one date, a weekday, a month, a year, a date range or everything up to a date."),
+    ("[data-testid=stHorizontalBlock]:has([data-testid=stMetric])", "3. Your totals",
+     "**Money In**, **Money Out** and what you **Saved** in the period you picked."),
+    ("[data-testid=stHorizontalBlock]:has([data-testid=stPlotlyChart])", "4. Graphs",
+     "Where your money went, the top places you spent, and month by month. Point at a graph for details. "
+     "About → How to use? explains each one."),
+    ("[data-testid=stDataFrame]", "5. Every transaction",
+     "Each payment with its date, ID, shop, category and how you paid. In-person payments get a 'View on map' link."),
+    (".st-key-add_cash", "6. Cash spent by hand",
+     "Spent cash the bank can't see? Add it here. It's added to your Money Out and the graphs, and you can "
+     "edit or delete it any time."),
+    (".st-key-find_id", "7. Find a transaction",
+     "Type a transaction ID to see its details and where it happened."),
+    (".st-key-robot", "8. Chat bot",
+     "Ask questions like *How much did I spend on food?* It never shares account or personal details."),
+    (".st-key-profile_button", "9. Your profile, Settings and About",
+     "Click your name to edit your profile. The ⚙️ button has your statements history and money settings. "
+     "**About** has the how-to guide, the rules, and this tour again."),
+    ("", "🎉 You're ready to use the app!", "Happy saving !!"),
+]
+
+
+def end_tour():
+    st.session_state.tour_step = None
+    auth.update_profile(user, tour_done="yes")  # don't start it again for this account
+
+
+if "tour_step" not in st.session_state:
+    st.session_state.tour_step = None if profile.get("tour_done") == "yes" else 0
+step = st.session_state.tour_step
+if step is not None:
+    spot, title, words = TOUR[step]
+    st.markdown("""<style>
+    .st-key-tour_card {position:fixed; left:24px; bottom:24px; width:390px; z-index:1000; background:white;
+        border:1px solid #d6e4f5; border-radius:14px; padding:18px 20px; box-shadow:0 10px 30px rgba(0,0,0,.18);}
+    .tour-spot {outline:3px solid #f59e0b !important; outline-offset:6px; border-radius:8px;
+        box-shadow:0 0 0 9999px rgba(15,23,42,.25) !important; position:relative; z-index:999;}
+    </style>""", unsafe_allow_html=True)
+    with st.container(key="tour_card"):
+        st.caption(f"Quick tour · {step + 1} of {len(TOUR)}")
+        st.markdown(f"**{title}**")
+        st.markdown(words)
+        last = step == len(TOUR) - 1
+        b1, b2, b3 = st.columns(3)
+        if b1.button("Skip tour", key="tour_skip", type="tertiary", disabled=last):
+            end_tour()
+            st.rerun()
+        if b2.button("Back", key="tour_back", disabled=step == 0, use_container_width=True):
+            st.session_state.tour_step -= 1
+            st.rerun()
+        if b3.button("Finish" if last else "Next", key="tour_next", type="primary", use_container_width=True):
+            if last:
+                end_tour()
+            else:
+                st.session_state.tour_step += 1
+            st.rerun()
+    # highlight that part of the page and scroll to it (a tiny script; it only adds a CSS class)
+    components.html(f"""<script>
+    const doc = window.parent.document;
+    doc.querySelectorAll('.tour-spot').forEach(e => e.classList.remove('tour-spot'));
+    const sel = {spot!r};  // step {step}
+    let tries = 0;
+    const find = () => {{
+        const el = sel && doc.querySelector(sel);
+        if (el) {{ el.classList.add('tour-spot'); el.scrollIntoView({{behavior: 'smooth', block: 'center'}}); }}
+        else if (sel && tries++ < 20) setTimeout(find, 150);
+        else if (!sel) doc.querySelector('[data-testid=stMain]')?.scrollTo({{top: 0, behavior: 'smooth'}});
+    }};
+    find();
+    </script>""", height=0)
