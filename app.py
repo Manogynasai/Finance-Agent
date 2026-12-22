@@ -418,27 +418,48 @@ if auth.statement_path(user) and st.button("Delete my statement"):
 st.markdown("#### How do you want to check?")
 left, right = st.columns([3, 1])
 with left:
-    mode = st.segmented_control("Show by", ["Day", "Month", "Year", "Up to a date"], default="Month",
-                                label_visibility="collapsed") or "Month"
     dates = [datetime.date.fromisoformat(t["date"]) for t in txns]
-    # this year and the 10 before it, plus any older years in the statement
+    latest = max(dates)
+    # every year from 1950 to now
     this_year = datetime.date.today().year
-    year_choices = sorted(set(range(this_year - 10, this_year + 1)) | {d.year for d in dates}, reverse=True)
-    if mode == "Day":
-        value = st.selectbox("Day of the week", finance.WEEKDAYS)
-        label = f"every {value}"
+    year_choices = list(range(this_year, 1949, -1))
+    first_day, today = datetime.date(1950, 1, 1), datetime.date.today()
+    ss = st.session_state
+    if ss.get("for_statement") != path:  # a new statement: start at its latest month
+        ss.for_statement, ss.pick_date, ss.pick_range = path, latest, (latest.replace(day=1), latest)
+        ss.pick_month, ss.pick_year, ss.pick_weekday = finance.MONTH_NAMES[latest.month - 1], latest.year, "Wednesday"
+
+    mode = st.segmented_control("Show by", ["Date", "Weekday", "Month", "Year", "Date range", "Up to a date"],
+                                default="Month", key="period_mode", label_visibility="collapsed") or "Month"
+    # the date boxes open a small calendar (with month and year dropdowns) when clicked
+    if mode == "Date":
+        c1, _ = st.columns([1, 2])
+        value = c1.date_input("📅 Pick a date", key="pick_date", min_value=first_day, max_value=today,
+                              format="DD/MM/YYYY")
+        label = f"{value:%a %d %b %Y}"
+    elif mode == "Weekday":
+        w1, w2, w3 = st.columns(3)
+        weekday = w1.selectbox("Day of the week", finance.WEEKDAYS, key="pick_weekday")
+        month = w2.selectbox("Month", finance.MONTH_NAMES, key="pick_month")
+        year = w3.selectbox("Year", year_choices, key="pick_year")
+        value, label = (weekday, month, year), f"every {weekday} in {month} {year}"
     elif mode == "Month":
-        years = year_choices
         m1, m2 = st.columns(2)
-        latest = max(dates)
-        month = m1.selectbox("Month", finance.MONTH_NAMES, index=latest.month - 1)
-        year = m2.selectbox("Year", years, index=years.index(latest.year))
+        month = m1.selectbox("Month", finance.MONTH_NAMES, key="pick_month")
+        year = m2.selectbox("Year", year_choices, key="pick_year")
         value, label = (month, year), f"{month} {year}"
     elif mode == "Year":
-        value = st.selectbox("Year", [str(y) for y in year_choices], index=year_choices.index(max(dates).year))
+        value = st.selectbox("Year", [str(y) for y in year_choices], index=year_choices.index(latest.year))
         label = value
+    elif mode == "Date range":
+        c1, _ = st.columns([1, 2])
+        picked_range = c1.date_input("📅 From – to (click two dates)", key="pick_range",
+                                     min_value=first_day, max_value=today, format="DD/MM/YYYY")
+        value = tuple(picked_range) if len(picked_range) == 2 else (picked_range[0], picked_range[0])
+        label = f"{value[0]:%d %b %Y} to {value[1]:%d %b %Y}"
     else:
-        value = st.date_input("Up to", datetime.date.today())  # today by default, so it's always up to date
+        c1, _ = st.columns([1, 2])
+        value = c1.date_input("📅 Up to", today, min_value=first_day, max_value=today, format="DD/MM/YYYY")
         label = f"up to {value:%d %b %Y}"
 with right:
     cur_list = list(currency.CURRENCIES)
@@ -448,6 +469,8 @@ rate, live = currency.get_rate(statement_cur, show_cur)
 sym = currency.CURRENCIES[show_cur]
 if show_cur != statement_cur:
     st.caption(f"1 {statement_cur} = {rate:.4f} {show_cur} " + ("(live rate)" if live else "(approximate rate)"))
+
+
 
 picked = finance.filter_period(txns, mode, value)
 converted = [dict(t, amount=t["amount"] * rate) for t in picked]

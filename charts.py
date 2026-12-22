@@ -46,9 +46,12 @@ def category_donut(txns, sym=""):
     totals = df.groupby("group")["amount"].sum()
     order = [c for c in DONUT_COLORS if c in totals.index]  # same order every time
     totals = totals[order]
-    fig = go.Figure(go.Pie(labels=totals.index, values=totals.values, hole=0.55, sort=False,
+    folded = sorted(set(df.loc[df["group"] == "Other", "category"]))
+    # the legend says "Other"; hovering it shows which categories are inside
+    names = [f"Other ({', '.join(folded)})" if c == "Other" and folded else c for c in totals.index]
+    fig = go.Figure(go.Pie(labels=totals.index, values=totals.values, hole=0.55, sort=False, customdata=names,
                            marker=dict(colors=[DONUT_COLORS[c] for c in order], line=dict(color="white", width=2)),
-                           texttemplate="%{percent:.0%}", textposition="inside", insidetextorientation="horizontal", hovertemplate="%{label}: " + sym + "%{value:,.2f} (%{percent})<extra></extra>"))
+                           texttemplate="%{percent:.0%}", textposition="inside", insidetextorientation="horizontal", hovertemplate="%{customdata}: " + sym + "%{value:,.2f} (%{percent})<extra></extra>"))
     fig.update_layout(annotations=[dict(text=f"<b>{sym}{totals.sum():,.0f}</b><br>spent", showarrow=False, font_size=16)])
     return _style(fig, 340)
 
@@ -88,3 +91,4 @@ def by_weekday(txns, sym=""):
                            hovertemplate="%{x}: " + sym + "%{y:,.2f}<extra></extra>"))
     fig.update_layout(yaxis_tickformat=",")
     return _style(fig)
+

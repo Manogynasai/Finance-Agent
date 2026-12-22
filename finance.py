@@ -325,15 +325,20 @@ MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "
 
 def filter_period(txns, mode, value):
     """Pick the transactions for the period chosen on the dashboard.
-    mode: "Day" (value = weekday name), "Month" (value = (month name, year)),
-          "Year" (value = year as text), "Up to a date" (value = a date)."""
+    mode: "Date" (value = a date), "Weekday" (value = (weekday, month name, year), e.g. every Wednesday
+          in May 2024), "Month" (value = (month name, year)), "Year" (value = year as text),
+          "Date range" (value = (start date, end date)), "Up to a date" (value = a date),
+          "Day" (value = weekday name, every week of the statement)."""
     from datetime import date as _date
     out = []
     for t in txns:
         d = _date.fromisoformat(t["date"])
-        if (mode == "Day" and WEEKDAYS[d.weekday()] == value) or \
-           (mode == "Month" and (MONTH_NAMES[d.month - 1], d.year) == value) or \
-           (mode == "Year" and str(d.year) == value) or \
+        if (mode == "Date" and d == value) or \
+           (mode == "Weekday" and (WEEKDAYS[d.weekday()], MONTH_NAMES[d.month - 1], d.year) == tuple(value)) or \
+           (mode == "Day" and WEEKDAYS[d.weekday()] == value) or \
+           (mode == "Month" and (MONTH_NAMES[d.month - 1], d.year) == tuple(value)) or \
+           (mode == "Year" and str(d.year) == str(value)) or \
+           (mode == "Date range" and value[0] <= d <= value[-1]) or \
            (mode == "Up to a date" and d <= value) or mode == "All":
             out.append(t)
     return out

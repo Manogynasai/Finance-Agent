@@ -71,3 +71,16 @@ def test_find_bank():
     assert finance.find_bank("ICICI Bank Limited - statement") == "ICICI Bank"
     assert finance.bank_of_statement("sample_statement.pdf") == "Fake Bank Ltd"
     assert finance.bank_of_statement("sample_statement.csv") == "Fake Bank Ltd"
+
+
+def test_calendar_periods():
+    import datetime
+    one_day = finance.filter_period(TXNS, "Date", datetime.date(2026, 10, 15))
+    assert [t["merchant"] for t in one_day] == ["Apollo Pharmacy"]
+    weds = finance.filter_period(TXNS, "Weekday", ("Wednesday", "October", 2026))
+    assert weds and all(t["date"].startswith("2026-10") and
+                        datetime.date.fromisoformat(t["date"]).weekday() == 2 for t in weds)
+    assert finance.filter_period(TXNS, "Weekday", ("Wednesday", "May", 2024)) == []
+    rng = finance.filter_period(TXNS, "Date range", (datetime.date(2026, 10, 1), datetime.date(2026, 10, 5)))
+    assert all("2026-10-01" <= t["date"] <= "2026-10-05" for t in rng) and len(rng) >= 3
+

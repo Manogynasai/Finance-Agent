@@ -25,4 +25,5 @@ def get_rate(from_cur, to_cur):
 
 
 def fmt(amount, cur):
-    return f"{CURRENCIES.get(cur, cur + ' ')}{amount:,.2f}"
+    sign = "-" if amount < 0 else ""  # -₹450.00, not ₹-450.00
+    return f"{sign}{CURRENCIES.get(cur, cur + ' ')}{abs(amount):,.2f}"
