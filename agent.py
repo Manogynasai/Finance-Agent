@@ -47,14 +47,15 @@ def missing_key():
     return key if key and not os.getenv(key) else None
 
 
-async def build_agent(statement_path, currency="INR"):
+async def build_agent(statement_path, currency="INR", cash_path=""):
     # start mcp_server.py as a subprocess and connect to it over stdio
     client = MultiServerMCPClient({
         "finance": {
             "transport": "stdio",
             "command": sys.executable,
             "args": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_server.py")],
-            "env": {"STATEMENT": os.path.abspath(statement_path)},
+            "env": {"STATEMENT": os.path.abspath(statement_path),
+                    "CASH": os.path.abspath(cash_path) if cash_path else ""},
         }
     })
     tools = await client.get_tools()

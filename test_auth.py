@@ -187,3 +187,19 @@ def test_profile_fields_and_photo(tmp_path, monkeypatch):
     assert Image.open(auth.photo_path("a@example.com")).size == (256, 256)
     auth.remove_photo("a@example.com")
     assert auth.photo_path("a@example.com") is None
+
+
+def test_cash_entries_add_and_delete(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    u = "a@example.com"
+    assert auth.add_cash(u, "2026-11-23", 0, "x")
+    assert auth.add_cash(u, "2026-11-23", 10, "  ")
+    assert auth.add_cash(u, "2026-11-23", 10, "Tea", "Food") is None
+    assert auth.add_cash(u, "2026-11-20", 99.5, "Bus", "Transport", location="Main St") is None
+    entries = auth.cash_entries(u)
+    assert [e["spent_on"] for e in entries] == ["Bus", "Tea"]
+    auth.delete_cash(u, entries[0]["id"])
+    assert [e["spent_on"] for e in auth.cash_entries(u)] == ["Tea"]
+    auth.delete_cash(u)
+    assert auth.cash_entries(u) == []
+    assert auth.cash_entries("b@example.com") == []  # other users don't see them

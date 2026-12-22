@@ -229,6 +229,10 @@ def where(t, city=""):
     """(text to show, Google Maps link or None) for where a payment was made.
     Only in-person payments at shops or ATMs get a map. Payments to people never do,
     so nobody's home address is ever shown (we show who it was instead)."""
+    if t.get("manual") and not t["location"]:
+        return "Not given", None
+    if t.get("spent_by_hand"):
+        return f"{t['location'] or 'ATM'} ({t['spent_by_hand']:,.2f} of this was spent by hand)", None
     if t.get("person") and t["category"] in ("Transfers", "Rent"):
         return ("Received from " if t["type"] == "credit" else "Sent to ") + t["person"], None
     if t["category"] == "Transfers":
@@ -279,6 +283,41 @@ def load_statement(path):
             "raw": description,  # only used locally, never sent
         })
     return transactions, find_name(header)
+
+
+CASH_CATEGORIES = ["Food", "Groceries", "Transport", "Shopping", "Bills", "Health", "Entertainment", "Travel",
+                   "Rent", "Other"]
+
+
+def add_cash_spending(txns, entries, for_ai=False):
+    """Adds the cash you spent by hand to the statement's transactions.
+
+    Cash taken out at an ATM is already 'money out' on the statement (category Cash). So cash you spent
+    from it is first taken off that month's withdrawals, and only what's left over counts as extra money
+    out. Example: you took out 5,000 and spent 1,200 on food -> Food 1,200 + Cash 3,800 = still 5,000 out.
+    for_ai=True leaves out what you typed (only category and amount), for the chat bot."""
+    import copy
+    out = copy.deepcopy(txns)
+    for e in entries:
+        month = e["date"][:7]
+        left = e["amount"]
+        # take it off this month's ATM withdrawals first (newest first)
+        for t in sorted((t for t in out if t["month"] == month and t["category"] == "Cash" and t["type"] == "debit"
+                         and t["amount"] > 0), key=lambda t: t["date"], reverse=True):
+            used = min(left, t["amount"])
+            t["amount"] = round(t["amount"] - used, 2)
+            t["spent_by_hand"] = round(t.get("spent_by_hand", 0) + used, 2)
+            left -= used
+            if left <= 0:
+                break
+        out.append({
+            "date": e["date"], "month": month, "type": "debit", "amount": e["amount"],
+            "merchant": f"Cash: {e['category']}" if for_ai else e["spent_on"],
+            "category": e["category"], "mode": f"{e.get('paid_with', 'Cash')} (added by you)",
+            "id": e["id"], "location": "" if for_ai else e.get("location", ""), "person": "", "raw": "",
+            "manual": True,
+        })
+    return sorted(out, key=lambda t: t["date"])
 
 
 def money(x):

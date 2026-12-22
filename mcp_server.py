@@ -12,6 +12,11 @@ import finance
 from privacy import check
 
 txns, holder = finance.load_statement(os.environ.get("STATEMENT", "sample_statement.csv"))
+# cash spent by hand (only category and amount, never what the user typed)
+if os.environ.get("CASH") and os.path.exists(os.environ["CASH"]):
+    import json
+    with open(os.environ["CASH"]) as f:
+        txns = finance.add_cash_spending(txns, json.load(f), for_ai=True)
 names = [holder]
 mcp = FastMCP("my-finances")
 

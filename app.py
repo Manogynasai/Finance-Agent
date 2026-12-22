@@ -200,6 +200,7 @@ st.session_state.setdefault("history", [])  # what the AI remembers
 path = auth.statement_path(user) or "sample_statement.pdf"
 try:
     txns, holder = finance.load_statement(path)
+    txns = finance.add_cash_spending(txns, auth.cash_entries(user)) if txns else txns
     bank = finance.bank_of_statement(path)
     # the currency written on the statement wins over the one picked in Settings
     statement_cur = finance.currency_of_statement(path) or statement_cur
@@ -216,7 +217,7 @@ def get_reply(question):
     if missing_key() or not txns:
         return help_bot.simple_answer(question, txns)
     async def run():
-        agent = await build_agent(path, statement_cur)
+        agent = await build_agent(path, statement_cur, auth.cash_path(user))
         return await ask(agent, st.session_state.history, question, [holder])
     try:
         st.session_state.history = asyncio.run(run())
@@ -475,7 +476,30 @@ if auth.statement_path(user) and st.button("Delete my statement"):
     st.rerun()
 
 # how do you want to check + currency
-st.markdown("#### How do you want to check?")
+@st.dialog("➕ Add cash expense")
+def add_cash_dialog():
+    """For money spent by hand (cash), which the bank statement can't show."""
+    with st.form("cash_form", border=False):
+        when_spent = st.date_input("📅 Date", datetime.date.today(), min_value=datetime.date(1950, 1, 1),
+                                   max_value=datetime.date.today(), format="DD/MM/YYYY")
+        c1, c2 = st.columns(2)
+        amount = c1.number_input(f"Amount spent ({statement_cur})", min_value=0.0, step=1.0, format="%.2f")
+        paid_with = c2.selectbox("Paid with", ["Cash", "Gift card", "Other"])
+        spent_on = st.text_input("Spent on", placeholder="e.g. vegetables at the market, haircut, bus ticket")
+        category = st.selectbox("Category", finance.CASH_CATEGORIES)
+        location = st.text_input("Location (optional)", placeholder="e.g. Farmers Market, Denton TX")
+        st.caption("If you took this cash out at an ATM, it's taken off that withdrawal, so it isn't counted twice.")
+        if st.form_submit_button("Save", type="primary", use_container_width=True):
+            if error := auth.add_cash(user, when_spent.isoformat(), amount, spent_on, category, paid_with, location):
+                st.error(error)
+            else:
+                st.rerun()
+
+
+h1, h2 = st.columns([3, 1], vertical_alignment="center")
+h1.markdown("#### How do you want to check?")
+if h2.button("➕ Add cash expense", use_container_width=True, help="Spent cash by hand? Add it here"):
+    add_cash_dialog()
 left, right = st.columns([3, 1])
 with left:
     dates = [datetime.date.fromisoformat(t["date"]) for t in txns]
@@ -614,6 +638,25 @@ if converted:
     })
 else:
     st.write("No transactions.")
+
+# ---------- cash spent by hand: list with delete ----------
+entries = auth.cash_entries(user)
+st.markdown("#### 🖐️ Cash spent by hand")
+if not entries:
+    st.caption("Nothing yet. Use ➕ Add cash expense (next to 'How do you want to check?') for money you spent in cash.")
+else:
+    for e in sorted(entries, key=lambda e: e["date"], reverse=True):
+        c1, c2, c3, c4, c5 = st.columns([1.2, 3, 1.4, 1.2, 1], vertical_alignment="center")
+        c1.write(datetime.date.fromisoformat(e["date"]).strftime("%d %b %Y"))
+        c2.write(f"**{e['spent_on']}**" + (f"  ·  📍 {e['location']}" if e.get("location") else ""))
+        c3.write(f"{e['category']} · {e.get('paid_with', 'Cash')}")
+        c4.write(currency.fmt(e["amount"] * rate, show_cur))
+        if c5.button("🗑️ Delete", key=f"delcash-{e['id']}", use_container_width=True):
+            auth.delete_cash(user, e["id"])
+            st.rerun()
+    if len(entries) > 1 and st.button("Delete all cash entries"):
+        auth.delete_cash(user)
+        st.rerun()
 
 # look up one transaction by its ID
 st.markdown("#### Find a transaction by ID")

@@ -277,6 +277,47 @@ def delete_statement(username):
         delete_from_history(username, path)
 
 
+# ---------- cash spent by hand ----------
+# Kept in this user's own folder as cash.json. They're added to every statement you look at.
+
+def cash_path(username):
+    return os.path.join(user_folder(username), "cash.json")
+
+
+def cash_entries(username):
+    try:
+        with open(cash_path(username)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def add_cash(username, date, amount, spent_on, category="Other", paid_with="Cash", location=""):
+    """Returns an error message, or None if it was saved. date is 'YYYY-MM-DD'."""
+    if not spent_on.strip():
+        return "Please type what you spent the money on"
+    try:
+        amount = round(float(amount), 2)
+    except (TypeError, ValueError):
+        return "Please enter the amount"
+    if amount <= 0:
+        return "The amount must be more than 0"
+    entries = cash_entries(username)
+    entries.append({"id": "CASH-" + secrets.token_hex(3).upper(), "date": str(date), "amount": amount,
+                    "spent_on": spent_on.strip()[:80], "category": category, "paid_with": paid_with,
+                    "location": location.strip()[:120]})
+    with open(cash_path(username), "w") as f:
+        json.dump(sorted(entries, key=lambda e: e["date"]), f, indent=1)
+    return None
+
+
+def delete_cash(username, entry_id=None):
+    """Delete one entry by its ID, or all of them when entry_id is None."""
+    entries = [e for e in cash_entries(username) if entry_id and e["id"] != entry_id]
+    with open(cash_path(username), "w") as f:
+        json.dump(entries, f, indent=1)
+
+
 # ---------- forgot password ----------
 LINK_MINUTES = 30
 
