@@ -594,10 +594,7 @@ def edit_cash_dialog(entry):
     cash_form(entry)
 
 
-h1, h2 = st.columns([3, 1], vertical_alignment="center")
-h1.markdown("#### How do you want to check?")
-if h2.button("➕ Add cash expense", use_container_width=True, help="Spent cash by hand? Add it here"):
-    add_cash_dialog()
+st.markdown("#### How do you want to check?")
 left, right = st.columns([3, 1])
 with left:
     dates = [datetime.date.fromisoformat(t["date"]) for t in txns]
@@ -740,8 +737,11 @@ else:
 # ---------- cash spent by hand: list with delete ----------
 entries = auth.cash_entries(user)
 st.markdown("#### 🖐️ Cash spent by hand")
+a1, _ = st.columns([1, 3])
+if a1.button("➕ Add cash expense", use_container_width=True, help="Spent cash by hand? Add it here"):
+    add_cash_dialog()
 if not entries:
-    st.caption("Nothing yet. Use ➕ Add cash expense (next to 'How do you want to check?') for money you spent in cash.")
+    st.caption("Nothing yet. Use ➕ Add cash expense above for money you spent in cash.")
 else:
     for e in sorted(entries, key=lambda e: e["date"], reverse=True):
         c1, c2, c3, c4, c5, c6 = st.columns([1.2, 3, 1.4, 1.2, 0.9, 0.9], vertical_alignment="center")
